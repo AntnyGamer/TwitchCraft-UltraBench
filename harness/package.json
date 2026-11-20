@@ -1,0 +1,9 @@
+{
+  "name": "twitchcraft-ultrabench-players",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Loopback-only Minecraft benchmark players",
+  "engines": { "node": ">=22" },
+  "scripts": { "test": "node --test Test-Players.cjs" },
+  "dependencies": { "mineflayer": "4.39.0" }
+}

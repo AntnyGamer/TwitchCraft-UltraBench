@@ -1,0 +1,203 @@
+// Benchmark-only helpers; also compiled by Test-Regression.ps1 against real .NET.
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace TwitchCraft_V1;
+
+internal static class BenchSchedule
+{
+    // Operations are due at the START of a slot: [start,end), never at end.
+    internal static int Goal(double t, int rate, int seconds, bool phases, bool chat)
+    {
+        if (phases) return Slots(t, 240, 660, chat ? 20 : 2) + Slots(t, 660, 1020, chat ? 100 : 8);
+        return Slots(t, 0, seconds, rate);
+    }
+    private static int Slots(double t, double start, double end, int rate)
+        => t < start ? 0 : Math.Min((int)((end-start)*rate), (int)Math.Floor((t-start)*rate)+1);
+    internal static double Due(int index, int rate, bool phases, bool chat)
+    {
+        if (!phases) return index/(double)rate;
+        int normalRate = chat ? 20 : 2, peakRate = chat ? 100 : 8;
+        int normalCount = 420 * normalRate;
+        return index < normalCount ? 240 + index/(double)normalRate : 660 + (index-normalCount)/(double)peakRate;
+    }
+}
+
+internal static class BenchSpike
+{
+    // Exactly four 30s cycles, with operations due at slot STARTS in [0,120).
+    // Commands/s: 2,8,1; chat/s: 20,100,1 across baseline/spike/recovery.
+    internal static int Goal(double time, bool chat)
+    {
+        int baseline=chat?20:2, burst=chat?100:8, goal=0;
+        for(int cycle=0;cycle<4;cycle++) {
+            double start=30.0*cycle;
+            goal+=Slots(time,start,start+15,baseline)+Slots(time,start+15,start+20,burst)+Slots(time,start+20,start+30,1);
+        }
+        return goal;
+    }
+    private static int Slots(double t,double start,double end,int rate)
+        => t<start?0:Math.Min((int)((end-start)*rate),(int)Math.Floor((Math.Min(t,end)-start)*rate+1e-7)+1);
+    internal static double Due(int index, bool chat)
+    {
+        int baseline=chat?20:2, burst=chat?100:8;
+        int length=15*baseline+5*burst+10;
+        int cycle=index/length, position=index%length;
+        if(position<baseline*15) return 30.0*cycle+position/(double)baseline;
+        position-=baseline*15;
+        if(position<burst*5) return 30.0*cycle+15+position/(double)burst;
+        return 30.0*cycle+20+position-burst*5;
+    }
+}
+
+internal sealed class BenchOperation
+{
+    public string ID { get; set; } = "";
+    public string Kind { get; set; } = "Workload";
+    public string Command { get; set; } = "";
+    public string TimeBasis { get; set; } = "Startup";
+    public double ScheduledMs { get; set; }
+    public double AttemptMs { get; set; }
+    public double? WrittenMs { get; set; }
+    public double? SubmittedMs { get; set; }
+    public double? AckMs { get; set; }
+    public int? Result { get; set; }
+    public string Status { get; set; } = "Attempted";
+    public double? ReceivedMs { get; set; }
+    public double? ParsedMs { get; set; }
+    public double? QueuedMs { get; set; }
+    public double? DispatchedMs { get; set; }
+    public double? LatencyMs => AckMs.HasValue && SubmittedMs.HasValue ? AckMs-SubmittedMs : null;
+    public double? EndToEndMs => AckMs.HasValue && ReceivedMs.HasValue ? AckMs-ReceivedMs : null;
+    internal TaskCompletionSource<int> Completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal TaskCompletionSource<bool> Finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+}
+
+internal sealed class BenchConsole
+{
+    private readonly Func<string,CancellationToken,Task> write;
+    private readonly ConcurrentDictionary<string,BenchOperation> pending = new();
+    internal readonly ConcurrentQueue<BenchOperation> Operations = new();
+    internal readonly BenchClock Clock = new();
+    private int nextID, pauseLines;
+    internal int PauseLines => Volatile.Read(ref pauseLines);
+    private static readonly Regex Ack = new(@"(?:^|\s)(?<id>tcb[0-9]+) has (?<value>-?[0-9]+) \[tcb\]\s*$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    internal BenchConsole(Func<string,CancellationToken,Task> writer) { write=writer; }
+    internal void OnLine(string line)
+    {
+        if (line.Contains("pausing", StringComparison.OrdinalIgnoreCase) || line.Contains("Server paused", StringComparison.OrdinalIgnoreCase))
+            Interlocked.Increment(ref pauseLines);
+        Match m = Ack.Match(line);
+        if (m.Success && int.TryParse(m.Groups["value"].Value, out int value) && pending.TryRemove(m.Groups["id"].Value, out var op))
+        {
+            op.AckMs=Clock.Elapsed.TotalMilliseconds;
+            op.Completion.TrySetResult(value);
+        }
+    }
+    internal BenchOperation Create(string kind, double due)
+        => new() { ID="tcb"+Interlocked.Increment(ref nextID), Kind=kind, TimeBasis=Clock.Measured?"Measured":"Startup", ScheduledMs=due*1000, AttemptMs=Clock.Elapsed.TotalMilliseconds };
+    internal async Task<BenchOperation> ExecuteAsync(string command, string kind, double due, CancellationToken ct, bool result=false, BenchOperation? operation=null)
+    {
+        var op=operation ?? Create(kind,due);
+        op.Command=command;
+        Operations.Enqueue(op);
+        pending[op.ID]=op;
+        try
+        {
+            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(5));
+            // One gate acquisition and flush keeps each operation/ack pair in order.
+            // No echo-only marker can establish command success: read execute's
+            // stored success/result for this unique operation from Minecraft.
+            op.SubmittedMs=Clock.Elapsed.TotalMilliseconds;
+            await write("execute store "+(result?"result":"success")+" score "+op.ID+" tcb run "+command+"\nscoreboard players get "+op.ID+" tcb", timeout.Token).ConfigureAwait(false);
+            op.WrittenMs=Clock.Elapsed.TotalMilliseconds;
+            int value=await op.Completion.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+            op.Result=value;
+            op.Status=result || value==1 ? "Executed" : "Failed";
+        }
+        catch (OperationCanceledException) { op.Status="TimedOut"; }
+        catch (Exception) { op.Status="Failed"; }
+        finally { pending.TryRemove(op.ID, out _); op.Finished.TrySetResult(true); }
+        return op;
+    }
+}
+
+internal sealed class BenchClock
+{
+    private long start=Stopwatch.GetTimestamp();
+    internal bool Measured { get; private set; }
+    internal void StartAt(long timestamp) { start=timestamp; Measured=true; }
+    internal TimeSpan Elapsed => TimeSpan.FromSeconds((Stopwatch.GetTimestamp()-start)/(double)Stopwatch.Frequency);
+}
+
+internal sealed class BenchPacer : IDisposable
+{
+    // Per-handle high-resolution waits avoid changing the machine-wide timer
+    // resolution or spinning a CPU core to meet the 100 Hz chat schedule.
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    private static extern SafeWaitHandle CreateWaitableTimerEx(IntPtr attributes,string? name,uint flags,uint access);
+    [DllImport("kernel32.dll", SetLastError=true)]
+    private static extern bool SetWaitableTimer(SafeWaitHandle timer,ref long due,int period,IntPtr callback,IntPtr arg,bool resume);
+    private readonly EventWaitHandle wait=new(false,EventResetMode.AutoReset);
+    internal BenchPacer()
+    {
+        SafeWaitHandle handle=CreateWaitableTimerEx(IntPtr.Zero,null,2,0x001F0003);
+        if(handle.IsInvalid) { handle.Dispose(); throw new InvalidOperationException("High-resolution Windows workload timer unavailable."); }
+        var original=wait.SafeWaitHandle;
+        wait.SafeWaitHandle=handle;
+        original.Dispose();
+    }
+    internal void Wait(double milliseconds,CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        long due=-(long)(Math.Clamp(milliseconds,.1,50)*10000);
+        if(!SetWaitableTimer(wait.SafeWaitHandle,ref due,0,IntPtr.Zero,IntPtr.Zero,false)) throw new IOException("Could not arm workload timer.");
+        if(!wait.WaitOne(1000)) throw new TimeoutException("Workload timer did not fire.");
+    }
+    public void Dispose() => wait.Dispose();
+}
+
+internal sealed class BenchChatWindow
+{
+    public int Second { get; set; }
+    public int Count { get; set; }
+    public double? FirstMs { get; set; }
+    public double? LastMs { get; set; }
+    public double? MinLatenessMs { get; set; }
+    public double? MaxLatenessMs { get; set; }
+    public int LateCount { get; set; }
+    internal void Add(double submittedMs,double dueMs)
+    {
+        double late=submittedMs-dueMs;
+        FirstMs ??= submittedMs; LastMs=submittedMs; Count++;
+        MinLatenessMs=MinLatenessMs.HasValue?Math.Min(MinLatenessMs.Value,late):late;
+        MaxLatenessMs=MaxLatenessMs.HasValue?Math.Max(MaxLatenessMs.Value,late):late;
+        if(late>250) LateCount++;
+    }
+}
+
+internal static class BenchStats
+{
+    internal static object Distribution(IEnumerable<double> values)
+    {
+        double[] v=values.Where(double.IsFinite).OrderBy(x=>x).ToArray();
+        double? At(double p) => v.Length==0 ? null : v[Math.Max(0,(int)Math.Ceiling(v.Length*p)-1)];
+        return new { Count=v.Length, Mean=v.Length==0?(double?)null:v.Average(), P50=At(.5), P95=At(.95), P99=At(.99), Max=At(1) };
+    }
+    internal static void AtomicJson(string path, object value)
+    {
+        File.WriteAllText(path+".tmp", JsonSerializer.Serialize(value,new JsonSerializerOptions { WriteIndented=true }));
+        File.Move(path+".tmp",path,true);
+    }
+}

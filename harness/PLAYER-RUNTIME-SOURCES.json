@@ -1,0 +1,43 @@
+{
+    "baselineNpmLock":  "package-lock.json",
+    "assembly":  "The archived npm tree is overlaid with the pinned upstream packages. The minecraft-data pin replaces the generated data source inside the baseline Node wrapper and its data.js index is regenerated.",
+    "node":  {
+                 "version":  "v24.22.2",
+                 "platform":  "win-x64",
+                 "sha256":  "1c331340fa6cac5e4294725959070a143fa0507195a78ad77eed7943f719aac9",
+                 "home":  "https://nodejs.org/dist/v24.22.2/"
+             },
+    "compatibilityPins":  [
+                              {
+                                  "Package":  "mineflayer",
+                                  "Repository":  "suisarbre/mineflayer",
+                                  "Commit":  "ad4af12611fd55309bb387b2b416212bffb0eddf",
+                                  "PullRequest":  "https://github.com/PrismarineJS/mineflayer/pull/4206"
+                              },
+                              {
+                                  "Package":  "minecraft-data",
+                                  "Repository":  "suisarbre/minecraft-data",
+                                  "Commit":  "312f3cada17a7d9e2e1a1834fe26f17296163096",
+                                  "PullRequest":  "https://github.com/PrismarineJS/minecraft-data/pull/1345"
+                              },
+                              {
+                                  "Package":  "minecraft-protocol",
+                                  "Repository":  "suisarbre/node-minecraft-protocol",
+                                  "Commit":  "3473413d32ee09af55aa77579000391be3bb9753",
+                                  "PullRequest":  "https://github.com/PrismarineJS/node-minecraft-protocol/pull/1553"
+                              },
+                              {
+                                  "Package":  "prismarine-chunk",
+                                  "Repository":  "suisarbre/prismarine-chunk",
+                                  "Commit":  "a96fd7050163b5ae3cbce240deab453a03cd3bc2",
+                                  "PullRequest":  "https://github.com/PrismarineJS/prismarine-chunk/pull/347"
+                              },
+                              {
+                                  "Package":  "prismarine-physics",
+                                  "Repository":  "DallasCarraher/prismarine-physics",
+                                  "Commit":  "b928638645a56a110a51da1f2080c6455b27984a",
+                                  "PullRequest":  "https://github.com/PrismarineJS/prismarine-physics/pull/145"
+                              }
+                          ],
+    "packagedData":  "The executable bundle omits Bedrock per-version data from minecraft-data. It retains the Bedrock common metadata loaded by the upstream wrapper and the complete Java Edition dataset."
+}

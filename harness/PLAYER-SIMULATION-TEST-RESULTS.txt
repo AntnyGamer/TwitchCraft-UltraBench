@@ -1,0 +1,434 @@
+TWITCHCRAFT ULTRABENCH 1.0 - REVIEWED-11 VALIDATION
+=================================================
+Four 60-second synthetic stress captures from the isolated build passed the
+runner's normal validation, with two Normal and two LowResource captures.
+All four published a monitor-completion flag after sampling. The last
+capture reached its saved checkpoint within 0.28 seconds of the flag.
+The earlier captures reached the next case in 2.35 to 2.42 seconds, including
+the unchanged two-second inter-case settling interval. The same raw sample
+file produced identical summary statistics in the old and new implementations.
+Median time to compute the 16 summary distributions was 43.0 ms before and
+4.3 ms after across eleven paired repetitions.
+
+The new early ChatSpike_rep1_P2 case ran for its planned 120 seconds on
+Minecraft 26.3. Two protected players completed the case with 320 verified
+local IRC commands, 3,240 chat lines and zero of 119 dispatcher timeouts.
+Rerunning the same selected case reused the identical checkpoint. The exact
+report gate accepted the case from its original matrix. A launcher routing
+fixture confirmed the three expected early case selections. The 397-case
+suite has 912 timed minutes as before. The full suite remains unrun.
+
+REVIEWED-10 - HISTORICAL VALIDATION
+=================================================
+The revised Windows PowerShell 5.1 verifier was compared with Reviewed-9 on
+identical saved evidence. Seven paired runs alternated order after warmup.
+One-player Normal median verification fell from 1038.8 ms to 912.5 ms (12.2%).
+Two-player Heavy median verification fell from 1928.8 ms to 1612.2 ms (16.4%).
+The complete serialized validation output matched on every pair. These timings
+cover offline verification of individual captures.
+
+The one-click launcher found the patched local checkout, built it with zero
+warnings or errors, and passed startup and both live 120-second cases on 26.3.
+Normal / 4 GiB / Low / one player had zero timeouts across 120 probes. Maximum /
+16 GiB / Heavy / two players delivered 12,000 chat lines and 960 commands with
+zero timeouts across 119 probes and a dispatcher p95 of 33.3 ms. Each player
+passed the damage check and remained at full health. Both servers shut down
+cleanly. The full 397-case suite remains unrun.
+
+REVIEWED-9 - HISTORICAL VALIDATION
+================================================
+The isolated TwitchCraft build passed with zero warnings or errors. Startup
+and both 120-second Minecraft 26.3 preflight cases passed. A fresh report
+independently verified both expected matrix rows and the saved raw evidence.
+
+Normal / 4 GiB / Low / one player completed 120 commands and 120 chat lines,
+with zero timeouts across 120 WPF dispatcher probes. Maximum / 16 GiB / Heavy /
+two players completed 960 commands and 12,000 chat lines. The heavy case's WPF
+timeouts fell from 23 of 74 in Reviewed-8 to zero of 118 with the TwitchCraft
+log batching repair. The measured heavy dispatcher p95 was 90.7 ms. The probe
+priority, deadline, workloads and measurement windows were retained.
+
+All three preflight player connections used native protocol 777. The local
+server rejected one pre-run damage attempt per player. Each player remained at
+full health and retained protection. The server observed 409.0 blocks of travel
+in the one-player case and 833.6 combined blocks in the two-player case. Both
+server and player controller shut down cleanly. The full 397-case suite remains
+unrun.
+
+REVIEWED-8 - HISTORICAL VALIDATION
+================================================
+START-PREFLIGHT.cmd passed with the existing TwitchCraft main checkout and
+configured Minecraft 26.3 server. It selected JDK 25.0.2 automatically and
+used the bundled Windows x64 Node.js v24.22.2 player runtime. The player
+connection used native 26.3 protocol 777. An isolated source build and app
+launch/close check passed. The build adapter adds a missing namespace import
+and selects the checkout's equivalent process-startup check when needed.
+
+Both 120-second captures passed independent verification after shutdown.
+Normal / 4 GiB / Low / one player: 120 commands, 120 chat lines, 414.0 blocks
+of server-observed travel, and zero of 119 dispatcher probe timeouts.
+Maximum / 16 GiB / Heavy / two players: 960 commands, 12,000 chat lines,
+827.4 combined blocks of server-observed travel, and 23 of 74 dispatcher probe
+timeouts. The report records the timeout rate and withholds the dispatcher
+latency percentile for that case. Both Java and the player controller exited
+cleanly. The two measured cases are part of the full 397-case plan.
+
+The bundled Node test suite passed eight checks, including native 26.3 and
+rejection of unsupported versions. The full 397-case suite remains unrun.
+PLAYER-RUNTIME-SOURCES.json records the exact compatibility commits.
+
+REVIEWED-7 - HISTORICAL VALIDATION
+================================================
+The startup check built and closed an instrumented TwitchCraft checkout.
+Minecraft 26.1 with the JDK 25.0.2 java.exe completed both 120-second windows.
+Both saved captures passed the release validator and exact-case report gate.
+
+Normal / 4 GiB / Low / one player: 120 of 120 commands, 120 of 120 chat lines,
+zero timeouts in 119 WPF dispatcher probes.
+Maximum / 16 GiB / Heavy / two players: 960 of 960 commands, 12,000 of 12,000
+chat lines, 23 timeouts in 74 WPF dispatcher probes, and graceful shutdown.
+The final report records the timeout rate and omits the dispatcher latency
+percentile for the heavy case. The measurement windows and load are retained.
+
+Copied-evidence tests verify final coverage, duplicate and incorrect-duration
+rows, changed raw files, and recomputation of app memory and UI ping values.
+A simulated suite with damaged evidence exited with failure and marked its
+stage incomplete. Live verification covered startup and the two early cases.
+The full 397-case suite remains unrun. Mineflayer 4.39.0 requires a supported
+server version, such as 26.1, for these live-player workloads.
+
+REVIEWED-6 - HISTORICAL RUNTIME ESTIMATE / REPORT OPTIMIZATION
+================================================================
+Default remains 397 cases with separate 1-player and 2-player conditions.
+
+ESTIMATED WALL TIME: 19-21 HOURS ON THE TESTED PC
+- Fixed measurement windows: 912 minutes = 15 hours 12 minutes.
+- 298 Minecraft cases: recorded setup/shutdown added about 38-44 seconds each.
+  At 40 seconds/case this adds 3 hours 19 minutes, giving about 18h31m before
+  remaining app setup, validation, reporting, startup tests and initial installs.
+- Budget approximately one full day. Failed cases/retries, slower storage,
+  first-time downloads and memory pressure may add time. This estimate uses
+  targeted runs; the full 397-case suite has not been timed end to end.
+
+IMPLEMENTED WITHOUT REDUCING TEST COVERAGE OR EVIDENCE CHECKS
+An immediate stage report can reuse the runner's already computed validation
+verdict for a fresh case. Every raw/indexed evidence hash is still checked.
+Case/monitor paths, all relevant content digests, validator source fingerprints,
+PowerShell/CLR versions and Stopwatch frequency must match. A stale/malformed
+entry falls back to full validation. No cache is persisted. Resumes, standalone
+reports and the final combined report continue independent validation.
+Only small aggregate verdicts are retained in memory until the stage report.
+All case counts, repetitions, measured windows, warmups, probes, sampling,
+world resets and process isolation remain unchanged.
+
+MEASURED REPORT-STEP SAVINGS (ONE REAL TWO-MINUTE CASE, MEDIAN OF THREE)
+Windows PowerShell 5.1: 1.643 s uncached -> 0.085 s with guarded reuse.
+PowerShell 7:           0.703 s uncached -> 0.050 s with guarded reuse.
+Reports were byte-for-byte identical. The Windows PowerShell result extrapolates
+to roughly 8 minutes across 298 cases; allow approximately 5-10 minutes saved.
+This is an extrapolation, not a measured full-suite speedup. The 19-21-hour
+planning range remains appropriate. Large reductions would require changing
+measurement time, coverage or resource conditions; the fixed 15h12m is the floor.
+
+VERIFICATION
+PASS: 14 cache/report assertions per PowerShell version. Changed metadata, raw
+      bytes, rehashed raw data, rehashed summaries, validator implementations,
+      stale entries and malformed entries cannot reuse an obsolete verdict.
+PASS: 31 general report assertions per PowerShell version; 269 PowerShell plan/
+      evidence assertions and 74,565 C# scheduler/ack assertions; 20 concurrency/
+      source/resume/summary assertions. Copy-work/source-overlap guard passed.
+PASS: clean isolated SDK build; fresh real Minecraft 26.1 one-player 60-second
+      case. Immediate report matched an independent uncached report exactly.
+      Resume skipped the same valid case and retained one row/one case directory.
+PASS: source and extracted delivery syntax/SHA-256 checks, 50 packaged tool files.
+
+Use this changed harness for a NEW results run. Keep the original toolkit with
+any existing run that must resume under its original instrument fingerprint.
+The pinned player library still does not support Minecraft 26.3.
+
+PREVIOUS REVIEW NOTES (HISTORICAL)
+----------------------------------
+TWITCHCRAFT ULTRABENCH 1.0 - COMPREHENSIVE AUDIT / REVIEW 5
+========================================================
+Windows audit, October 28, 2026 (local date). Defaults: 1 and 2 players; 397 cases.
+
+ADDITIONAL PROBLEMS FOUND AND FIXED
+1. Offline matrix comparison could pool repetitions from different app builds.
+   Each input now requires one build and one process counter method. Build A can
+   still be compared with build B. Reports show identities/methods and preserve
+   independent validator warnings, including legacy JVM evidence limitations.
+2. JVM event-file write errors were only printed to stderr while normal sampling
+   continued. New JVM sample schema 2 records an atomic EventWriteFailures counter.
+   Any nonzero recorded counter invalidates evidence. All samples, including the
+   post-measurement drain, are checked. Legacy captures carry a limitation warning.
+3. The 5,000-viewer token diagnostic expected Award(user, 1) to return balance 101;
+   the real API returns applied delta 1. Short-circuiting also skipped two calls
+   while counting three. It now checks the correct return and executes all three
+   counted operations, preserving the 100-token balance and persistence witness.
+4. Concatenated strings inside the master summary's PowerShell array split table
+   rows and timestamps across lines. Expressions are now parenthesized. Counts
+   derive from selected players; the profile guide now states the 397-case default.
+
+VERIFIED DURING THIS AUDIT
+- Clean extraction of Reviewed-4 ZIP; syntax/hashes passed. Locked npm install
+  succeeded from the extracted package, followed by protocol/controller tests.
+- 74,565 C# scheduler/ack assertions and 269 PowerShell validator/plan assertions
+  passed in Windows PowerShell 5.1 and independently in PowerShell 7.
+- 46 player-evidence assertions per PowerShell version, 7 Node tests, 4 real
+  controller failure assertions, plus a clean post-window sample shutdown probe.
+- 31 report assertions and 12 comparator assertions per PowerShell version;
+  actual comparison CLIs exercised saved 1-player and 2-player server captures.
+- 20 concurrency/source/resume/summary assertions; linked/unmarked world,
+  source-copy and changed-JAR guards; 11 atomic initialization/build recovery
+  assertions, including interrupted publication and real SDK rebuild recovery.
+- Native CPU/RAM/I/O calibration in both PowerShell versions: fractional CPU
+  and sub-1-MiB/s writes retained, 256 MiB allocation observed, PID reuse rejected.
+- Java agent rebuilt with Java 17-compatible bytecode. Three real Java writer/
+  sampler fault assertions passed for writable and deliberately blocked paths.
+- Actual Minecraft 26.1 TWO-PLAYER FOUR-PHASE case completed 1,200 seconds:
+  240 s stationary baseline, 420 s movement/normal, 360 s movement/peak,
+  180 s stationary recovery. 3,720 commands and 44,400 chat lines delivered;
+  zero missed command/chat deadlines; graceful shutdown; valid evidence hashes.
+- All SIX one-minute native app diagnostics passed after the token correction:
+  Rendering, LargeTokens, Dispatcher, Queue, Tokens and Protocol. Each has zero
+  diagnostic failures. LargeTokens seeded and rechecked 5,000 persisted accounts.
+- Actual private JVM crash was independently verified and injected about 3 s
+  after timing started. Invalid partial evidence retained (3.3117837 s). A full
+  120-second one-player retry passed, replacing the row without duplicates.
+  Both attempts used JVM sample schema 2; recorded event write failures stayed 0.
+- Seven actual startup measurements plus one excluded warm-up passed responsiveness
+  and graceful-close checks. Owned app/Java/Node processes from live cases exited.
+- 98 protected original source/config files still match their pre-test hashes.
+- Final delivery: all 49 packaged source/tool files pass syntax/SHA-256 checks
+  from the extracted ZIP in Windows PowerShell 5.1 and PowerShell 7.
+
+LIMITS / INTERPRETATION
+These are correctness and targeted integration checks, not a performance comparison.
+The complete 397-case / 15h12m-timed suite, all heap/profile combinations, four
+30-minute soaks, and a real 20-minute ONE-player phase case remain unrun.
+The 20-minute TWO-player case finished before the new JVM loss counter was added.
+Its unchanged movement/scheduler behavior was revalidated with the new validator;
+the legacy-agent warning is retained. Schema 2 was separately verified by fault
+injection and the fresh live two-minute crash/retry case.
+Minecraft 26.3 remains unsupported by the pinned bot library. Live cases used an
+explicit benchmark-only 26.1 server override; normal configuration was not changed.
+
+PREVIOUS REVIEW NOTES (HISTORICAL)
+----------------------------------
+TWITCHCRAFT ULTRABENCH 1.0 - FOURTH REVIEW
+=========================================
+Windows review, October 28, 2026. Defaults remain 1 and 2 players / 397 cases.
+
+ADDITIONAL ISSUES REPRODUCED AND FIXED
+1. Integer Math.Max/Min overloads rounded process/host CPU and process I/O
+   sample rates to whole numbers; small I/O rates became zero. Floating-point
+   clamps preserve precision. New monitor summaries mark counter rate version 2.
+   Legacy captures remain readable with an explicit sample/phase precision warning.
+2. App CPU averages/coverage could pass without raw app counters. The validator
+   now recomputes the average, coverage, pair count and per-sample CPU rates,
+   checking every timestamp/counter for identity, finite values, order and gaps.
+3. Failed first heartbeats and NaN game ticks could pass. Every heartbeat now
+   requires a successful acknowledgment, finite time and nonnegative integer tick.
+4. Correct dispatcher totals could pass with all probes in the first 120 ms.
+   Start/end/span and interior-gap checks now require coverage across the run.
+5. Gradual wall/monotonic drift could pass each adjacent sample check while
+   diverging by more than a second overall. Cumulative alignment must stay within
+   500 ms. This protects JFR event/phase alignment as well as individual samples.
+
+VERIFICATION IN THIS REVIEW
+PASS: 74,565 C# scheduler/ack assertions and 264 PowerShell validator/plan
+      assertions, run independently in Windows PowerShell 5.1 and PowerShell 7.
+PASS: native process CPU/RAM/I/O calibration in BOTH PowerShell versions.
+      Touched 256 MiB, measured one busy thread, rejected wrong birth time and
+      preserved approximately 0.076 MiB/s writes plus fractional CPU readings.
+PASS: 46 player-evidence assertions (1/2 players and all four phases), 7 Node
+      tests, and 4 actual C# controller/pipe failure assertions.
+PASS: 31 report assertions per PowerShell version, plus 18 source/concurrency/
+      resume assertions. Eight previously captured real-server runs still validate
+      and legacy spike reports expose the earlier sample-rounding limitation.
+PASS: clean isolated SDK build, zero warnings/errors; fresh actual Minecraft
+      26.1 Normal / 4 GiB / Low cases, 60 seconds each with 1 and 2 players.
+      Both: valid evidence/index hashes, counter version 2, 60 executed commands,
+      zero missed deadlines, graceful shutdown and no surviving owned processes.
+      Server-observed travel: 205.200 blocks (1 player), 413.802 total (2 players).
+PASS: source and extracted delivery syntax/SHA-256 checks (47 packaged files).
+
+LIMITS
+These are correctness checks and short live smoke tests, not a performance
+comparison. The full 397-case suite, all heap/profile combinations and real
+20-minute phases remain unrun. Minecraft 26.3 remains unsupported by the pinned
+bot library; the live tests used an explicit benchmark-only 26.1 server override.
+Normal application source, configuration and worlds were not modified.
+
+EARLIER REVIEW NOTES (HISTORICAL)
+-------------------------------
+TWITCHCRAFT ULTRABENCH 1.0 — THIRD REVIEW
+=======================================
+Windows review, October 28, 2026. Default plan remains 397 measured cases.
+
+ADDITIONAL ISSUES FOUND AND FIXED
+1. Windows PowerShell 5.1 treated JSON trace arrays as one object. Valid spike
+   runs were marked INVALID/MISSING and omitted from report averages; four-phase
+   breakdowns could lose commands/UI observations. Arrays are now explicitly
+   enumerated, with equivalent behavior in Windows PowerShell 5.1 and PowerShell 7.
+2. Duplicate index entries could inflate repetition counts. Performance reports
+   exclude repeated captured process identities; synthetic analysis refuses
+   duplicate case/repetition rows rather than claiming independent repetitions.
+3. Recursive reports could average different source runs/builds/hardware contexts.
+   These now receive separate source groups. Synthetic analysis also separates
+   application fingerprints. Source and duration are visible in comparison tables.
+4. A killed initializer could leave a synthetic result directory without its
+   required resume plan. The directory and completed UTF-8 plan are now published
+   atomically. The setup handles trailing path separators and rejects filesystem
+   roots. Existing legacy broken folders are preserved, rather than guessed/repaired.
+5. Resume JSON reads explicitly use UTF-8, preserving Unicode source paths.
+   Report numeric ranges use ASCII separators to avoid PowerShell 5.1 mojibake.
+
+VERIFICATION
+PASS: 31 reporting assertions with Windows PowerShell 5.1, and another 31 with
+      PowerShell 7, using each actual report engine end to end.
+      - Correct four-phase normal/peak command counts and UI deadline counts.
+      - Correct spike period counts on all three previously captured real runs.
+      - Real duplicated capture excluded without increasing n.
+      - Separate source roots/application fingerprints; correct within-build mean.
+      - Empty/singleton/multiple JSON arrays and all-invalid synthetic indexes.
+PASS: 11 atomic initialization/build recovery assertions. A real initializer was
+      interrupted immediately before directory publication; no broken result was
+      exposed, and retry succeeded. Unicode paths and trailing separators passed.
+PASS: two final isolated SDK builds, zero warnings/errors. A missing initial
+      build fingerprint was recovered without rewriting the plan or running cases.
+PASS: 74,565 C# scheduler/ack assertions and 239 PowerShell evidence/plan assertions.
+PASS: 18 source/concurrency/resume assertions and existing path/JAR safety guards.
+
+LIMITS
+No additional Minecraft workload was measured in this reporting/setup review.
+The real spike evidence from the second review was revalidated and re-reported.
+Formatting fixtures deliberately stub acceptance only inside isolated test copies;
+they are not real server evidence and do not certify a live 20-minute phase.
+The full 397-case suite and all heap/profile combinations remain unrun. Minecraft
+26.3 remains unsupported by the pinned bot library. Default player counts are 1/2.
+
+PREVIOUS REVIEWS (HISTORICAL TARGETED TESTS)
+-----------------------------------------
+TWITCHCRAFT ULTRABENCH 1.0 — SECOND REVIEW
+========================================
+Reviewed on Windows, October 28, 2026. Default remains 397 measured cases.
+
+ADDITIONAL ISSUES FOUND AND FIXED
+1. Spike/recovery scheduling released the first command 500ms late, and only
+   319 of 320 commands became eligible before the two-minute deadline. The
+   corrected start-of-slot scheduler delivers all 320 commands and 3240 chat
+   lines inside the original 120-second interval. Rates/durations are unchanged.
+2. Resume could accept modified CSV repetition/player-count metadata even
+   though report validation rejected it. Runner and reports now share exact
+   row-identity checks; fractional/noncanonical numeric labels also fail.
+3. Two full-suite launches could share progress/pointer files. A held exclusive
+   lock now rejects the second launch before it changes progress.
+4. Invalid explicit source paths could silently fall back to another checkout,
+   and a changed source path could be ignored on resume. These now fail clearly
+   without modifying saved progress. Unsupported saved plan versions are refused.
+5. An early-stage done flag could defer damaged-evidence detection until after
+   hours of synthetic work. Resume now rechecks the build and early Minecraft
+   case first, skipping intact evidence without duplicating its measurement.
+6. Resumed custom player-count runs could print the default count in their
+   initial progress banner. The selected plan is now printed after restoration.
+7. The optional crash test had a shorter startup wait than the player-capable
+   runner; its wait now covers the runner setup allowance.
+
+CURRENT VERIFICATION
+PASS: final isolated .NET 10 instrumented build, zero warnings/errors.
+PASS: 74,565 C# scheduler/ack assertions, including every spike command/chat
+      slot at/before its due time and the final measured boundary.
+PASS: 239 PowerShell evidence/plan/identity assertions.
+PASS: 18 concurrency/source/resume assertions using isolated stage stubs and
+      real saved live evidence; stubs perform no performance measurements.
+PASS: 46 one/two-player and complete synthetic four-phase evidence assertions.
+PASS: 7 Node player tests and 4 real controller pipe/error assertions.
+
+ADDITIONAL REAL MINECRAFT 26.1 CHECKS
+Local IRC pipeline: one minute with ONE player and one minute with TWO players.
+Both valid: 60/60 commands, 60/60 chat lines, zero missed deadlines.
+Chat spike/recovery: THREE full two-minute repetitions with TWO players.
+All valid: 320/320 commands, 3240/3240 chat lines, zero missed deadlines.
+All five passed JVM/OS/timing/player evidence checks and indexed SHA-256 checks.
+
+REAL CRASH AND RETRY
+The test independently identified and forcibly stopped only its disposable JVM.
+The interrupted attempt was rejected, retaining 3.3120112 seconds of raw workload.
+The unchanged full two-minute case was retried successfully. Its checkpoint CSV
+contained exactly one replacement row, without duplicates. No owned bot process
+from either attempt remained alive. Normal worlds/config/source were untouched.
+
+LIMITS
+The full 397-case / 912-minute suite was not run. Live one-player spike repeats,
+actual 20-minute real-server phases, all heap/profile combinations and real Twitch
+network traffic remain unverified. Earlier normal/Maximum player checks below
+remain separate targeted checks; no subset is presented as the complete suite.
+Minecraft 26.3 is still unsupported by the pinned bot library; use the explicit
+supported version/JAR override described in READ-ME-FIRST.txt.
+
+PREVIOUS REVIEW DETAILS (HISTORICAL TARGETED CHECKS)
+--------------------------------------------------
+TWITCHCRAFT ULTRABENCH 1.0 — REVIEWED PLAYER SIMULATION
+======================================================
+Reviewed on Windows, October 28, 2026. Toolkit version remains 1.0.
+
+ISSUES FOUND AND FIXED
+- The bot library far preset requested only 12 view chunks and capped the
+  Maximum 32-chunk server profile. v2 explicitly requests 32; the server
+  profile supplies the cap. v1 and v2 results stay in separate comparison groups.
+- Missing Node CPU/memory data could pass validation, and changed raw telemetry
+  values could pass as long as sample counts matched. Both are now rejected.
+- Four-phase totals did not prove quiet idle/recovery or motion in both normal
+  and peak. The validator now checks client counters and server positions per phase.
+- A legitimate fast reply could precede asynchronous write completion and be
+  falsely rejected. Both timestamps now follow submission without a false ordering.
+- Log/pipe reader failures could be hidden until startup timeout or after an
+  early successful shutdown verdict. They now surface promptly; success follows drain.
+- The bot clock restarted at zero after monitor startup. It now starts with
+  elapsed monitor time, preserving measured phase and deadline alignment.
+- The six-minute ready limit omitted the added player-join/setup budget. It is
+  now ten minutes; measured workload durations are unchanged.
+- Identical mixed-profile comparisons could wrongly warn of hardware variation
+  solely because chunk distances differed by profile. That false warning is fixed.
+
+VERIFICATION
+PASS: final isolated instrumented TwitchCraft publish, zero warnings/errors.
+PASS: 63,877 C# scheduler/acknowledgment assertions.
+PASS: 230 PowerShell evidence/plan assertions; default remains 397 cases.
+PASS: 7 Node tests, including actual controller deadline and real Mineflayer
+      settings-packet checks for a numeric 32-chunk request.
+PASS: 4 real C# controller/pipe failure assertions with a local fake sidecar.
+PASS: 46 player evidence assertions, including one/two-player conditions and
+      complete synthetic 20-minute four-phase positive/negative traces.
+PASS: linked/unmarked world, source-copy and changed-server-JAR safety guards.
+PASS: offline comparison preserves player-count/scenario groups and accepts
+      verified raw evidence without a false hardware warning for identical matrices.
+
+REAL MINECRAFT 26.1 CHECKS — FINAL v2 BUILD
+All cases: one-minute measurement, Low console/UI load, Xms2G / Xmx4G.
+PASS: Maximum; 2 player(s); 412.402 server-observed travel blocks; 7952 cumulative chunk deliveries.
+PASS: Normal; 1 player(s); 204.200 server-observed travel blocks; 976 cumulative chunk deliveries.
+PASS: Normal; 2 player(s); 415.202 server-observed travel blocks; 1979 cumulative chunk deliveries.
+All three passed original JVM/OS/console/timing checks plus new player checks,
+indexed SHA-256 evidence verification, graceful Java/app and bot shutdown.
+No owned bot processes remained alive after the cases. The three CSV rows
+were preserved across individual case runs. Node v24.22.1 / Mineflayer 4.39.0.
+Chunk deliveries include setup/warmup; they are not unique generated chunks.
+
+NOT RUN
+The complete 397-case / 912-minute suite, actual 20-minute real-server phases,
+every heap/profile/load combination, real Twitch traffic, survival/combat/mining
+or client rendering. Synthetic phase fixtures do not certify real long-duration runs.
+
+COMPATIBILITY
+Minecraft 26.3 is still unsupported by this pinned bot library. Preflight rejects
+it explicitly. Use an exact supported version/JAR override such as 26.1, as
+shown in READ-ME-FIRST.txt. Normal config/world/source files were not modified.
+
+PACKAGING
+Downloaded Minecraft servers, node_modules, local config/credentials, original
+source/build output and scratch tests are omitted. CHECK-TOOL.cmd verifies
+the scripts and SHA-256 manifest after extraction.
+
+

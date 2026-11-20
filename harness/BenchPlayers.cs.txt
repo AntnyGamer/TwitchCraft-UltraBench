@@ -1,0 +1,136 @@
+// Controller compiled only into the disposable benchmark build.
+using System;
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace TwitchCraft_V1;
+
+internal sealed class BenchPlayers : IAsyncDisposable
+{
+    private readonly Process process = new();
+    private readonly BenchConsole console;
+    private readonly string nonce;
+    private readonly string folder;
+    private readonly ConcurrentQueue<object> samples = new();
+    private readonly TaskCompletionSource<bool> ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource<bool> armed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private Task? reader, errors;
+    private volatile string? failure;
+    private volatile bool stopping;
+    internal int Count { get; }
+    internal bool Graceful { get; private set; }
+    internal BenchPlayers(BenchConsole console, string folder, int count, string nonce)
+    { this.console=console; this.folder=folder; Count=count; this.nonce=nonce; }
+    internal static string Name(int index) => "TCB_Player"+(index+1).ToString("00",System.Globalization.CultureInfo.InvariantCulture);
+    internal async Task StartAsync(string version, int seconds, bool phases, CancellationToken ct)
+    {
+        string plan=Path.Combine(folder,"player-plan.json");
+        File.WriteAllText(plan,JsonSerializer.Serialize(new {host="127.0.0.1",port=25597,count=Count,version,seconds,fourPhase=phases,nonce}));
+        process.StartInfo=new ProcessStartInfo {
+            FileName=Environment.GetEnvironmentVariable("TCB_PLAYER_NODE") ?? throw new InvalidOperationException("Missing Node.js preflight."),
+            UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true
+        };
+        process.StartInfo.ArgumentList.Add(Environment.GetEnvironmentVariable("TCB_PLAYER_SCRIPT") ?? throw new InvalidOperationException("Missing player simulator."));
+        process.StartInfo.ArgumentList.Add("--run"); process.StartInfo.ArgumentList.Add(plan);
+        if(!process.Start()) throw new IOException("Could not launch player simulator.");
+        BenchStats.AtomicJson(Path.Combine(folder,"player-process.json"),new {Pid=process.Id,StartUtcTicks=process.StartTime.ToUniversalTime().Ticks,Nonce=nonce});
+        reader=Task.Run(async () => {
+            try {
+            using var raw=new StreamWriter(Path.Combine(folder,"player-events.jsonl"));
+            while(await process.StandardOutput.ReadLineAsync() is string line) {
+                await raw.WriteLineAsync(line); await raw.FlushAsync();
+                try {
+                    using var doc=JsonDocument.Parse(line); var e=doc.RootElement;
+                    if(e.GetProperty("nonce").GetString()!=nonce || e.GetProperty("pid").GetInt32()!=process.Id) throw new InvalidDataException("Player identity mismatch.");
+                    switch(e.GetProperty("type").GetString()) {
+                        case "error": failure=e.GetProperty("message").GetString(); break;
+                        case "ready":
+                            if(e.GetProperty("count").GetInt32()!=Count || e.GetProperty("version").GetString()!=version || e.GetProperty("viewDistance").GetInt32()!=32) throw new InvalidDataException("Player version/count/view-distance mismatch.");
+                            ready.TrySetResult(true); break;
+                        case "armed":
+                            if(e.GetProperty("protectedCount").GetInt32()!=Count)
+                                throw new InvalidDataException("Damage protection was not confirmed for every simulated player.");
+                            armed.TrySetResult(true); break;
+                        case "sample": if(console.Clock.Measured) {
+                            process.Refresh();
+                            samples.Enqueue(new {AtMs=console.Clock.Elapsed.TotalMilliseconds,Payload=e.Clone(),CpuMs=process.TotalProcessorTime.TotalMilliseconds,WorkingMiB=process.WorkingSet64/1048576.0});
+                        } break;
+                    }
+                } catch(Exception ex) { failure=ex.ToString(); }
+            }
+            if(!stopping) failure ??= "Player simulator exited unexpectedly.";
+            } catch(Exception ex) { failure ??= "Player event reader: "+ex; }
+        });
+        errors=Task.Run(async () => {
+            try {
+            string text=await process.StandardError.ReadToEndAsync();
+            File.WriteAllText(Path.Combine(folder,"player-stderr.txt"),text);
+            if(!string.IsNullOrWhiteSpace(text)) failure ??= text;
+            } catch(Exception ex) { failure ??= "Player error reader: "+ex; }
+        });
+        var wait=Stopwatch.StartNew();
+        while(!ready.Task.IsCompleted && wait.Elapsed.TotalSeconds<90) {ThrowIfFailed(); await Task.Delay(100,ct);}
+        if(!ready.Task.IsCompleted) throw new TimeoutException("Connected players did not spawn within 90 seconds.");
+        for(int i=0;i<Count;i++) {
+            string name=Name(i);
+            foreach(string command in new[]{
+                "gamemode creative "+name,
+                "effect give "+name+" minecraft:resistance "+(seconds+180).ToString(System.Globalization.CultureInfo.InvariantCulture)+" 4 true",
+                "tp "+name+" "+(i*64)+" 320 0"
+            }) {
+                var op=await console.ExecuteAsync(command,"PlayerSetup",0,ct);
+                if(op.Status!="Executed") throw new InvalidDataException("Player setup was not acknowledged.");
+            }
+            if(version.StartsWith("26.", StringComparison.Ordinal)){
+                var damage=await console.ExecuteAsync("damage "+name+" 1 minecraft:generic","PlayerSetup",0,ct,true);
+                if(damage.Status!="Executed" || damage.Result!=0)
+                    throw new InvalidDataException("A simulated player did not reject the pre-measurement damage check.");
+            }
+        }
+        await Task.Delay(1500,ct);
+        await SendAsync("arm");
+        await armed.Task.WaitAsync(TimeSpan.FromSeconds(5),ct); ThrowIfFailed();
+    }
+    internal void ThrowIfFailed() { if(failure!=null) throw new IOException("Live player simulation: "+failure); }
+    private async Task SendAsync(string type) {
+        await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new {type})); await process.StandardInput.FlushAsync();
+    }
+    internal async Task BeginAsync() {
+        // Include elapsed monitor time so client phases do not restart at zero
+        // after the go-file polling and dispatcher delay.
+        await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new {type="start",elapsedMs=console.Clock.Elapsed.TotalMilliseconds}));
+        await process.StandardInput.FlushAsync();
+    }
+    internal async Task ProbeAsync(CancellationToken ct) {
+        ThrowIfFailed();
+        for(int i=0;i<Count;i++) foreach(string command in new[]{
+            "execute if entity @a[name="+Name(i)+",gamemode=creative]",
+            "data get entity "+Name(i)+" Pos[0] 1000", "data get entity "+Name(i)+" Pos[2] 1000"}) {
+            var op=await console.ExecuteAsync(command,"PlayerProbe",console.Clock.Elapsed.TotalSeconds,ct,true);
+            if(op.Status!="Executed" || (command.StartsWith("execute ",StringComparison.Ordinal) && op.Result!=1))
+                throw new InvalidDataException("Server could not verify a connected simulated player.");
+        }
+    }
+    public async ValueTask DisposeAsync() {
+        stopping=true;
+        bool exitedCleanly=false;
+        try {
+            if(!process.HasExited) { await SendAsync("stop"); await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)); }
+            exitedCleanly=process.ExitCode==0;
+        } catch(Exception ex) { failure ??= ex.Message; }
+        finally {
+            try {if(!process.HasExited) process.Kill(entireProcessTree:true);} catch { }
+            if(reader!=null) try {await reader.WaitAsync(TimeSpan.FromSeconds(3));} catch(Exception ex) { failure ??= "Player event drain: "+ex; }
+            if(errors!=null) try {await errors.WaitAsync(TimeSpan.FromSeconds(3));} catch(Exception ex) { failure ??= "Player error drain: "+ex; }
+            Graceful=exitedCleanly && failure==null;
+            BenchStats.AtomicJson(Path.Combine(folder,"player-samples.json"),samples.ToArray());
+            BenchStats.AtomicJson(Path.Combine(folder,"player-summary.json"),new {SchemaVersion=1,Count,Nonce=nonce,Graceful,Error=failure});
+            process.Dispose();
+        }
+    }
+}

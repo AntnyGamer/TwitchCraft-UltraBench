@@ -1,0 +1,369 @@
+// Injected into a PRIVATE, TEMPORARY build copy by Run-SyntheticBench.ps1.
+// This file is not added to the user's TwitchCraft repository.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Threading;
+using TwitchCraft_V1.Setup;
+
+namespace TwitchCraft_V1;
+
+public sealed partial class MainHandler
+{
+    internal void BenchApplyProfile(StartingProfile settings)
+    {
+        // Run isolated from any real Twitch/Minecraft session. Never connect to a server.
+        SetConfig(new TwitchCraftConfig { Settings = settings });
+    }
+}
+
+public partial class TwitchCraft
+{
+    private static int _benchRunning;
+
+    private void BeginBenchSynthetic()
+    {
+        if (Interlocked.Exchange(ref _benchRunning, 1) != 0) return;
+        _ = RunBenchSyntheticAsync();
+    }
+
+    private async Task RunBenchSyntheticAsync()
+    {
+        string profile = (Environment.GetEnvironmentVariable("TCB_PROFILE") ?? "Normal").Trim();
+        string workload = (Environment.GetEnvironmentVariable("TCB_WORKLOAD") ?? "Idle").Trim();
+        string visibility = (Environment.GetEnvironmentVariable("TCB_WINDOW") ?? "Visible").Trim();
+        string output = Environment.GetEnvironmentVariable("TCB_AUDIT") ?? string.Empty;
+        string readyFlag = Environment.GetEnvironmentVariable("TCB_READY_FLAG") ?? string.Empty;
+        string startFlag = Environment.GetEnvironmentVariable("TCB_START_FLAG") ?? string.Empty;
+        string finishFlag = Environment.GetEnvironmentVariable("TCB_FINISH_FLAG") ?? string.Empty;
+        int seconds = int.TryParse(Environment.GetEnvironmentVariable("TCB_SECONDS"), out int duration)
+            ? Math.Clamp(duration, 5, 3600) : 120;
+        int minecraftLogs = 0, twitchLogs = 0, rosters = 0, statsAttempts = 0, statsExceptions = 0;
+        int sentMinecraft = 0, sentTwitch = 0, sentStats = 0;
+        int missedMinecraft = 0, missedTwitch = 0, missedStats = 0;
+        int completedWindowTransitions = 0;
+        double maxProducerLagSeconds = 0;
+        long? initialPersistedEffects = null;
+        long? finalPersistedEffects = null;
+        bool? statisticsPersistenceVerified = null;
+        bool statisticsEnabled = false;
+        BenchDiagnosticResult? diagnostic = null;
+        long allocatedBefore = 0, allocatedAfter = 0;
+        int[] gcBefore = new int[3], gcAfter = new int[3];
+        int? uiPendingBeforeRestore = null, uiPendingAfterRestore = null;
+        double? uiRecoveryMilliseconds = null;
+        bool uiFlushVerified = false;
+        int rosterSize = string.Equals(workload, "Roster", StringComparison.OrdinalIgnoreCase) ? 5000 : 500;
+        var watch = Stopwatch.StartNew();
+        string? error = null;
+        try
+        {
+            var settings = BenchSettings(profile);
+            Runtime.BenchApplyProfile(settings);
+            statisticsEnabled = settings.StatisticsEnabled;
+            // Check the isolated database before traffic begins; API calls are not commits.
+            var initialStatistics = StatisticsStore.LoadGlobal();
+            if (initialStatistics == null)
+                throw new IOException("Could not read isolated statistics database baseline.");
+            initialPersistedEffects = initialStatistics.EffectsGiven;
+            if (workload == "LargeTokens")
+                await Task.Run(() => BenchPreseedLargeTokens());
+            Shell.Navigate(ShellPage.Main);
+            if (string.Equals(visibility, "Minimized", StringComparison.OrdinalIgnoreCase))
+                WindowState = WindowState.Minimized;
+            await Task.Delay(400);
+            if (!string.IsNullOrWhiteSpace(readyFlag))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(readyFlag))!);
+                File.WriteAllText(readyFlag, "Ready");
+            }
+            if (!string.IsNullOrWhiteSpace(startFlag))
+            {
+                var startWait = Stopwatch.StartNew();
+                while (!File.Exists(startFlag) && startWait.Elapsed.TotalSeconds < 120)
+                    await Task.Delay(40);
+                if (!File.Exists(startFlag)) throw new TimeoutException("Benchmark monitor never signaled start.");
+            }
+            allocatedBefore = GC.GetTotalAllocatedBytes(precise: true);
+            for (int g = 0; g < 3; g++) gcBefore[g] = GC.CollectionCount(g);
+            watch.Restart();
+            if (workload is "Protocol" or "Tokens" or "Dispatcher" or "Queue" or "LargeTokens" or "Rendering")
+            {
+                diagnostic = await RunBenchDiagnosticAsync(workload, seconds, watch);
+            }
+            else if (workload is "Stress" or "Cycle" or "Burst" or "Roster")
+            {
+                // Work is injected through REAL TwitchCraft UI + statistics APIs.
+                // Deliberately NO Twitch IRC, Minecraft commands, server or real users.
+                await Task.Run(async () =>
+                {
+                    var users = new List<string>(rosterSize);
+                    int lastRoster = -1;
+                    int lastWindowCycle = 0;
+                    while (watch.Elapsed.TotalSeconds < seconds)
+                    {
+                        double t = watch.Elapsed.TotalSeconds;
+                        // Burst is intentionally on for five seconds, off for five seconds;
+                        // 2x peak intensity, approximately the same total work as steady stress.
+                        // Derived from active time, not wall-clock time alone.
+                        double active = workload == "Burst"
+                            ? Math.Floor(t / 10.0) * 5.0 + Math.Min(t % 10.0, 5.0)
+                            : t;
+                        double multiplier = workload == "Burst" ? 2.0 : 1.0;
+                        int mGoal = (int)Math.Floor(active * 400 * multiplier);
+                        int cGoal = (int)Math.Floor(active * 200 * multiplier);
+                        int sGoal = (int)Math.Floor(active * 5 * multiplier);
+                        int rosterIndex = (int)Math.Floor(t);
+                        // Convert backlog to seconds using the current producer
+                        // rate. Burst runs at 2x during active windows; dividing
+                        // by steady-state rates would overstate lag by 2x.
+                        maxProducerLagSeconds = Math.Max(maxProducerLagSeconds,
+                            Math.Max(Math.Max((mGoal - minecraftLogs) / (400.0 * multiplier),
+                                               (cGoal - twitchLogs) / (200.0 * multiplier)),
+                                     (sGoal - statsAttempts) / (5.0 * multiplier)));
+                        if (string.Equals(workload, "Cycle", StringComparison.OrdinalIgnoreCase))
+                        {
+                            int block = (int)Math.Floor(t / 10.0);
+                            if (block != lastWindowCycle)
+                            {
+                                lastWindowCycle = block;
+                                await Dispatcher.InvokeAsync(() =>
+                                    WindowState = string.Equals(visibility, "Minimized", StringComparison.OrdinalIgnoreCase)
+                                        ? (block % 2 == 0 ? WindowState.Minimized : WindowState.Normal)
+                                        : (block % 2 == 0 ? WindowState.Normal : WindowState.Minimized));
+                                completedWindowTransitions++;
+                            }
+                        }
+                        // Bounded catch-up, to avoid an unbounded producer backlog.
+                        if (mGoal - minecraftLogs > 2000) { missedMinecraft += mGoal - minecraftLogs - 2000; minecraftLogs = mGoal - 2000; }
+                        if (cGoal - twitchLogs > 1000) { missedTwitch += cGoal - twitchLogs - 1000; twitchLogs = cGoal - 1000; }
+                        if (sGoal - statsAttempts > 50) { missedStats += sGoal - statsAttempts - 50; statsAttempts = sGoal - 50; }
+                        while (minecraftLogs < mGoal)
+                        {
+                            Main.AddServerLogLine($"[BENCH] server event {minecraftLogs}: test message used to exercise log buffers");
+                            minecraftLogs++; sentMinecraft++;
+                        }
+                        while (twitchLogs < cGoal)
+                        {
+                            Main.AddChatLogLine($"[BENCH] viewer_{twitchLogs % 500}: example chat message {twitchLogs}");
+                            twitchLogs++; sentTwitch++;
+                        }
+                        if (rosterIndex != lastRoster)
+                        {
+                            lastRoster = rosterIndex;
+                            users.Clear();
+                            for (int i = 0; i < rosterSize; i++) users.Add($"bench_viewer_{i:D5}_{rosterIndex % 3}");
+                            Main.UpdateViewers(new List<string>(users));
+                            rosters++;
+                        }
+                        while (statsAttempts < sGoal)
+                        {
+                            statsAttempts++; sentStats++;
+                            try { Runtime.Statistics.RecordEffects(1, true); }
+                            catch { statsExceptions++; }
+                        }
+                        await Task.Delay(40).ConfigureAwait(false);
+                    }
+                });
+            }
+            else
+            {
+                await Task.Delay(TimeSpan.FromSeconds(seconds));
+            }
+        }
+        catch (Exception ex) { error = ex.ToString(); }
+        finally
+        {
+            watch.Stop();
+            allocatedAfter = GC.GetTotalAllocatedBytes(precise: true);
+            for (int g = 0; g < 3; g++) gcAfter[g] = GC.CollectionCount(g);
+            // UI recovery is OUTSIDE the measured interval. Minimized modes may intentionally
+            // defer updates; verify they flush when the window is restored.
+            try
+            {
+                var oldPending = Main.BenchPendingLogCounts();
+                uiPendingBeforeRestore = oldPending.Minecraft + oldPending.Twitch;
+                if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+                var recovery = Stopwatch.StartNew();
+                while (recovery.Elapsed.TotalSeconds < 5)
+                {
+                    // Flush WPF dispatcher jobs queued by the producer BEFORE
+                    // deciding that an empty pending buffer means recovery.
+                    var flushProbe = Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+                    try { await flushProbe.Task.WaitAsync(TimeSpan.FromSeconds(Math.Max(.01, 5-recovery.Elapsed.TotalSeconds))); }
+                    catch (TimeoutException) { flushProbe.Abort(); throw; }
+                    var pending = Main.BenchPendingLogCounts();
+                    if (pending.Minecraft == 0 && pending.Twitch == 0) break;
+                    await Task.Delay(40);
+                }
+                recovery.Stop();
+                var lastPending = Main.BenchPendingLogCounts();
+                uiPendingAfterRestore = lastPending.Minecraft + lastPending.Twitch;
+                uiRecoveryMilliseconds = recovery.Elapsed.TotalMilliseconds;
+                uiFlushVerified = uiPendingAfterRestore == 0;
+                if (!uiFlushVerified) error = (error ?? "") + " UI log backlog remained after 5s restore.";
+            }
+            catch (Exception ex) { error = (error ?? "") + " UI recovery check failed: " + ex.Message; }
+            try
+            {
+                var persisted = StatisticsStore.LoadGlobal();
+                if (persisted != null && initialPersistedEffects.HasValue)
+                {
+                    finalPersistedEffects = persisted.EffectsGiven;
+                    long expectedPersisted = statisticsEnabled ? sentStats : 0;
+                    statisticsPersistenceVerified =
+                        finalPersistedEffects.Value - initialPersistedEffects.Value == expectedPersisted;
+                }
+                else statisticsPersistenceVerified = false;
+            }
+            catch { statisticsPersistenceVerified = false; }
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(output))
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(output))!);
+                    var record = new {
+                        Profile = profile, Workload = workload, Window = visibility,
+                        RequestedSeconds = seconds, ActualSeconds = watch.Elapsed.TotalSeconds,
+                        MinecraftLogs = sentMinecraft, TwitchLogs = sentTwitch,
+                        ViewerRosterUpdates = rosters, ViewerRosterSize = rosterSize, StatisticsCalls = sentStats,
+                        UiPendingBeforeRestore = uiPendingBeforeRestore,
+                        UiPendingAfterRestore = uiPendingAfterRestore,
+                        UiRecoveryMilliseconds = uiRecoveryMilliseconds,
+                        UiFlushVerified = uiFlushVerified,
+                        AllocatedBytesDelta = allocatedAfter >= allocatedBefore ? allocatedAfter - allocatedBefore : (long?)null,
+                        GcGen0 = gcAfter[0] - gcBefore[0],
+                        GcGen1 = gcAfter[1] - gcBefore[1],
+                        GcGen2 = gcAfter[2] - gcBefore[2],
+                        DiagnosticOperations = diagnostic?.Operations,
+                        DiagnosticOperationsPerSecond = diagnostic?.OperationsPerSecond,
+                        DiagnosticMeanMicroseconds = diagnostic?.MeanMicroseconds,
+                        DiagnosticP95BatchMicroseconds = diagnostic?.P95BatchMicroseconds,
+                        DiagnosticP99BatchMicroseconds = diagnostic?.P99BatchMicroseconds,
+                        DiagnosticTimedBatchCount = diagnostic?.TimedBatchCount,
+                        DiagnosticSampledBatchCount = diagnostic?.SampledBatchCount,
+                        DiagnosticFailures = diagnostic?.Failures,
+                        DiagnosticSeededViewerAccounts = diagnostic?.SeededViewerAccounts,
+                        DiagnosticWpfRenderingCallbacks = diagnostic?.WpfRenderingCallbacks,
+                        QueueAccepted = diagnostic?.QueueAccepted,
+                        QueueRejected = diagnostic?.QueueRejected,
+                        QueueCompleted = diagnostic?.QueueCompleted,
+                        QueueDrainMilliseconds = diagnostic?.QueueDrainMilliseconds,
+                        CompletedWindowTransitions = completedWindowTransitions,
+                        MaximumProducerLagSeconds = maxProducerLagSeconds,
+                        StatisticsExceptions = statsExceptions,
+                        StatisticsEnabled = statisticsEnabled,
+                        InitialPersistedEffects = initialPersistedEffects,
+                        FinalPersistedEffects = finalPersistedEffects,
+                        VerifiedPersistedEffectsDelta = initialPersistedEffects.HasValue && finalPersistedEffects.HasValue
+                            ? finalPersistedEffects.Value - initialPersistedEffects.Value : (long?)null,
+                        StatisticsPersistenceVerified = statisticsPersistenceVerified,
+                        MissedMinecraftLogs = missedMinecraft, MissedTwitchLogs = missedTwitch,
+                        MissedStatisticsCalls = missedStats,
+                        Note = "Isolated API/microbenchmark; no Twitch connection or Minecraft gameplay. Microseconds reflect locally timed operations, not Twitch-to-Minecraft latency.",
+                        Error = error
+                    };
+                    File.WriteAllText(output, JsonSerializer.Serialize(record, new JsonSerializerOptions { WriteIndented = true }));
+                }
+            } catch { }
+            // Close after both the audit and monitor's final sample. Keep the old
+            // grace period if the monitor was stopped or cannot send its signal.
+            if (string.IsNullOrWhiteSpace(finishFlag))
+            {
+                await Task.Delay(3000);
+            }
+            else
+            {
+                var grace = Stopwatch.StartNew();
+                while (!File.Exists(finishFlag) && grace.ElapsedMilliseconds < 3000)
+                    await Task.Delay(50);
+            }
+            // Close the isolated test copy normally. Do not force terminate it.
+            try { await Dispatcher.InvokeAsync(() => Close(), DispatcherPriority.Background); } catch { }
+        }
+    }
+
+    private static StartingProfile BenchSettings(string name)
+    {
+        var s = new StartingProfile();
+        if (string.Equals(name, "Normal", StringComparison.OrdinalIgnoreCase)) return s;
+        if (string.Equals(name, "LowResource", StringComparison.OrdinalIgnoreCase))
+        { s.LowResourceModeEnabled = true; return s; }
+        if (string.Equals(name, "Minimum", StringComparison.OrdinalIgnoreCase))
+        {
+            s.LowResourceModeEnabled = true;
+            s.PauseUIUpdatesWhenMinimized = true;
+            s.MaxVisibleTwitchLogLines = 50;
+            s.MaxVisibleMinecraftLogLines = 50;
+            s.ViewerRosterRefreshIntervalSeconds = 300;
+            s.ShowConnectionHealth = false;
+            s.NonCommandChatRelayEnabled = false;
+            s.IncludeRelayTimestamps = false;
+            s.StatisticsEnabled = false;
+            s.SQLiteOptimizeIntervalHours = 0;
+            s.AutomaticBackupsEnabled = false;
+            s.AutomaticFollowRewardsEnabled = false;
+            s.AutomaticBitRewardsEnabled = false;
+            s.PassiveTokenEarningEnabled = false;
+            s.MinigamesEnabled = false;
+            s.MentionViewersInBotReplies = false;
+            s.ShowExactCooldownRemaining = false;
+            s.RespondToUnknownCommands = false;
+            s.MaxGameplayCommandQueue = 10;
+            s.BotResponseVerbosity = "Essential Only";
+            s.MinecraftRelayMessagesPerSecond = 1;
+            s.ViewerCommandLimitPerMinute = 1;
+            s.ChannelCommandLimitPerMinute = 1;
+            s.GlobalGameCommandCooldownEnabled = true;
+            s.GlobalGameCommandCooldownSeconds = 120.0;
+            s.PassiveRewardsRequireActivity = true;
+            s.RCONTimeoutSeconds = 1;
+            s.GracefulShutdownTimeoutSeconds = 3;
+            s.EmptyServerShutdownDelayMinutes = 5;
+            s.ViewDistance = 2;
+            s.SimulationDistance = 2;
+            return s;
+        }
+        if (string.Equals(name, "Maximum", StringComparison.OrdinalIgnoreCase))
+        {
+            s.LowResourceModeEnabled = false;
+            s.PauseUIUpdatesWhenMinimized = false;
+            s.MaxVisibleTwitchLogLines = 5000;
+            s.MaxVisibleMinecraftLogLines = 5000;
+            s.ViewerRosterRefreshIntervalSeconds = 15;
+            s.ShowConnectionHealth = true;
+            s.NonCommandChatRelayEnabled = true;
+            s.IncludeRelayTimestamps = true;
+            s.StatisticsEnabled = true;
+            s.SQLiteOptimizeIntervalHours = 1;
+            s.AutomaticBackupsEnabled = true;
+            s.AutomaticBackupIntervalHours = 1;
+            s.AutomaticFollowRewardsEnabled = true;
+            s.AutomaticBitRewardsEnabled = true;
+            s.PassiveTokenEarningEnabled = true;
+            s.MinigamesEnabled = true;
+            s.MentionViewersInBotReplies = true;
+            s.ShowExactCooldownRemaining = true;
+            s.RespondToUnknownCommands = true;
+            s.MaxGameplayCommandQueue = 1000;
+            s.BotResponseVerbosity = "Normal";
+            s.MinecraftRelayMessagesPerSecond = 0;
+            s.ViewerCommandLimitPerMinute = 0;
+            s.ChannelCommandLimitPerMinute = 0;
+            s.GlobalGameCommandCooldownEnabled = false;
+            s.PassiveRewardsRequireActivity = false;
+            s.RCONTimeoutSeconds = 60;
+            s.GracefulShutdownTimeoutSeconds = 60;
+            s.EmptyServerShutdownDelayMinutes = 0;
+            s.ViewDistance = 32;
+            s.SimulationDistance = 32;
+            return s;
+        }
+        throw new ArgumentException("Unknown benchmark profile: " + name);
+    }
+}

@@ -1,0 +1,10 @@
+// Injected ONLY into a temporary isolated TwitchCraft build.
+namespace TwitchCraft_V1.Frames;
+public partial class Main
+{
+    internal (int Minecraft, int Twitch) BenchPendingLogCounts()
+    {
+        lock (_logGate)
+            return (_pendingMinecraftLogLines.Count, _pendingTwitchLogLines.Count);
+    }
+}
