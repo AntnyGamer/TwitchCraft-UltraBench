@@ -172,7 +172,7 @@ public partial class TwitchCraft
         object? registeredCommandSmoke = null;
         int initialGameplayTokens = 0;
         int? finalGameplayTokens = null;
-        int gameplayNightCost = 0, gameplayWeatherCost = 0, gameplayAnvilCost = 0, expectedGameplayTokenSpend = 0;
+        int gameplayNightCost = 0, gameplayTrollCost = 0, gameplayAnvilCost = 0, expectedGameplayTokenSpend = 0;
         string daytimeQuery = "";
         int chat=0, missedDeadlines=0, missedChatDeadlines=0, maxBacklog=0, failures=0, javaPid=0;
         long javaTicks=0, startEpochMs=0, endEpochMs=0;
@@ -295,10 +295,10 @@ public partial class TwitchCraft
             if (runRegisteredSmoke)
                 registeredCommandSmoke = await Runtime.BenchRegisteredCommandSmokeAsync(cts.Token);
             gameplayNightCost = Runtime.BenchNightCost;
-            gameplayWeatherCost = Runtime.BenchWeatherCost;
+            gameplayTrollCost = Runtime.BenchTrollCost;
             gameplayAnvilCost = Runtime.BenchAnvilCost;
             expectedGameplayTokenSpend = Runtime.BenchExpectedTokenSpend(expected);
-            initialGameplayTokens = Runtime.BenchPrepareGameplayWorkload(expectedGameplayTokenSpend);
+            initialGameplayTokens = Runtime.BenchPrepareGameplayWorkload(expected);
             daytimeQuery = Runtime.BenchDaytimeQuery;
             // Same seed, world type and warmup for every heap/profile case.
             await Task.Delay(5000);
@@ -349,7 +349,7 @@ public partial class TwitchCraft
                 while(!probeCts.IsCancellationRequested && console.Clock.Elapsed.TotalSeconds<seconds) {
                     double before=console.Clock.Elapsed.TotalMilliseconds;
                     await players.ProbeAsync(probeCts.Token).ConfigureAwait(false);
-                    await Task.Delay(TimeSpan.FromMilliseconds(Math.Max(1,1000-(console.Clock.Elapsed.TotalMilliseconds-before))),probeCts.Token).ConfigureAwait(false);
+                    await Task.Delay(TimeSpan.FromMilliseconds(Math.Max(1,2000-(console.Clock.Elapsed.TotalMilliseconds-before))),probeCts.Token).ConfigureAwait(false);
                 }
             });
             await Task.Run(() => {
@@ -415,7 +415,7 @@ public partial class TwitchCraft
             await heartbeatTask;
             await playerProbes;
             await Task.WhenAll(work).WaitAsync(TimeSpan.FromSeconds(6));
-            finalGameplayTokens = Runtime.Tokens.GetBalance("benchviewer");
+            finalGameplayTokens = Runtime.BenchTotalGameplayTokens();
             if (work.Count!=expected || work.Any(task=>task.Result.Status!="Executed") || chat!=expectedChat ||
                 initialGameplayTokens-finalGameplayTokens != expectedGameplayTokenSpend)
                 throw new InvalidDataException("Registered commands were missing, rejected, unverified or incorrectly charged.");
@@ -465,13 +465,14 @@ public partial class TwitchCraft
                 BenchStats.AtomicJson(Path.Combine(Path.GetDirectoryName(auditPath)!,"dispatcher-probes.json"),dispatcherObservations);
                 BenchStats.AtomicJson(auditPath,new {
                     SchemaVersion=5,Profile=profile,Workload=load,HeapGB=heap,
-                    PlayerSimulation=true,PlayerCount=playerCount,PlayerScenario="CreativeFlightSquare128-v5",PlayerNonce=Env("TCB_JVM_NONCE"),
+                    PlayerSimulation=true,PlayerCount=playerCount,PlayerScenario="CreativeFlightSquare128-v6",PlayerNonce=Env("TCB_JVM_NONCE"),
                     RequestedViewDistance=settings.ViewDistance,RequestedSimulationDistance=settings.SimulationDistance,
                     EffectiveViewDistance=effectiveView,EffectiveSimulationDistance=effectiveSimulation,EffectiveSettingsSource=effectiveSource,
                     RequestedLowResourceMode=settings.LowResourceModeEnabled,RequestedMinHeapGB=2,
                     EffectiveTwitchLogLines=Runtime.MaxVisibleTwitchLogLines, RegisteredCommandSmoke=registeredCommandSmoke,
                     RealCommandHandler=true,GameplayCommand="Mixed",CommandMix=MainHandler.BenchCommandMix,
-                    GameplayNightCost=gameplayNightCost,GameplayWeatherCost=gameplayWeatherCost,GameplayAnvilCost=gameplayAnvilCost,
+                    BenchmarkViewerCount=MainHandler.BenchViewerCount,
+                    GameplayNightCost=gameplayNightCost,GameplayTrollCost=gameplayTrollCost,GameplayAnvilCost=gameplayAnvilCost,
                     AnvilInterval=MainHandler.BenchAnvilInterval,
                     ExpectedGameplayTokenSpend=expectedGameplayTokenSpend,
                     InitialGameplayTokens=initialGameplayTokens,FinalGameplayTokens=finalGameplayTokens,DaytimeQuery=daytimeQuery,
@@ -493,8 +494,8 @@ public partial class TwitchCraft
                         ParseToQueue=BenchStats.Distribution(workload.Where(o=>o.ParsedMs.HasValue && o.QueuedMs.HasValue).Select(o=>o.QueuedMs!.Value-o.ParsedMs!.Value)),
                         QueueToDispatch=BenchStats.Distribution(workload.Where(o=>o.QueuedMs.HasValue && o.DispatchedMs.HasValue).Select(o=>o.DispatchedMs!.Value-o.QueuedMs!.Value)),
                         DispatchToSubmit=BenchStats.Distribution(workload.Where(o=>o.DispatchedMs.HasValue && o.SubmittedMs.HasValue).Select(o=>o.SubmittedMs!.Value-o.DispatchedMs!.Value)),
-                        SubmitToWrite=BenchStats.Distribution(workload.Where(o=>o.SubmittedMs.HasValue && o.WrittenMs.HasValue).Select(o=>o.WrittenMs!.Value-o.SubmittedMs!.Value)),
-                        SubmitToAck=BenchStats.Distribution(workload.Where(o=>o.LatencyMs.HasValue).Select(o=>o.LatencyMs!.Value))
+                        SubmitToHandler=BenchStats.Distribution(workload.Where(o=>o.LatencyMs.HasValue).Select(o=>o.LatencyMs!.Value)),
+                        HandlerToNightProbe=BenchStats.Distribution(workload.Where(o=>o.VerificationLatencyMs.HasValue).Select(o=>o.VerificationLatencyMs!.Value))
                     },
                     DispatcherLatencyMs=BenchStats.Distribution(dispatcherTimes),DispatcherProbeTimeouts=dispatcherTimeouts,DispatcherProbeAttempts=dispatcherAttempts,DispatcherDeadlineMs=2000,
                     InputPriorityProbes=inputProbes?.IsCompletedSuccessfully == true ? inputProbes.Result : null,
@@ -504,8 +505,8 @@ public partial class TwitchCraft
                         FirstCommandMissAtMs=firstCommandMissAtMs, FirstChatMissAtMs=firstChatMissAtMs },
                     StartupMs=startupMs,ShutdownMs=shutdownMs,ShutdownGraceful=Runtime.BenchShutdownGraceful,JavaExitCode=Runtime.BenchJavaExitCode,
                     LocalIRCPath=localPath,RenderingFrameTimeMeasured=false,ConnectedPlayer=true,ChatSpikeRecovery=spike,
-                    WorkloadSource="Deterministic offline IRC mix through eight registered handlers, with one !anvil placement every 64 commands; paid tokens, observed handler success and Minecraft nighttime/liveness checks; synthetic UI chat and connected players; no Twitch network",
-                    PlayerWorkloadSource="Real offline-authenticated loopback players; creative flight at altitude 300 on a 128-block square; stationary during four-phase idle/recovery. Console position probes verify server-observed movement. No combat, mining or rendering.",
+                    WorkloadSource="Deterministic offline IRC mix through eight registered handlers and 32 distinct funded viewers, with one !anvil per 64 commands; paid tokens, observed handler success, independent !night check and shared Minecraft heartbeat; synthetic UI chat and connected players; no Twitch network",
+                    PlayerWorkloadSource="Real offline-authenticated loopback players; creative flight at altitude 300 on a 128-block square; stationary during four-phase idle/recovery. Two-second console position probes verify server-observed movement and timed chunk arrivals. No combat, mining or rendering.",
                     Error=error
                 });
             }
