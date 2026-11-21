@@ -1,0 +1,25 @@
+name: Temporary instrumented build verification
+on:
+  push:
+    branches: [real-twitchcraft-command-workload]
+
+permissions:
+  contents: read
+
+jobs:
+  compile-instrumented:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          repository: AntnyGamer/TwitchCraft
+          path: app-source
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build isolated instrumented application
+        shell: powershell
+        run: |
+          & .\harness\Run-SyntheticBench.ps1 -Source (Join-Path $env:GITHUB_WORKSPACE 'app-source') -OutputFolder (Join-Path $env:RUNNER_TEMP 'ultrabench-compile') -BuildOnly
+          if ($LASTEXITCODE -ne 0) { throw 'Instrumented benchmark build failed.' }
