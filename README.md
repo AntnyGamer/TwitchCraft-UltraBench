@@ -23,3 +23,9 @@ python .\build_exe.py 'C:\path\to\original\TwitchCraft-UltraBench.exe' .\TwitchC
 ```
 
 The original launcher source is required to rebuild the bootstrap from source. This repository includes the benchmark scripts, their instrumentation and tests, and the repacker. The executable carries the third-party runtime from the verified original package.
+
+## Real command-handling workload
+
+The automated Minecraft measurements now submit **registered `!night` TwitchCraft commands** through offline IRC frames, the production parser/queue, paid token handling, and the actual Minecraft server transport. Each request is corroborated by a separate Minecraft daytime query and by token accounting. Normal, Heavy, four-phase, focused IRC, and chat-spike scenarios use the same real handler path. This **does not connect to Twitch**; high-volume non-command chat UI lines remain synthetic. Command-rate caps and the global game-command cooldown are disabled **only in the isolated instrumented copy** so the workload can attempt its scheduled rates.
+
+This replaces the previous direct server-console command mix and the artificial `!ultrabench` handler. **Start a new results folder:** older performance captures measure a different workload and cannot be compared directly with these captures. Strict command deadlines can fail under genuine handler overload; such cases are invalid, not silently counted as successes.
