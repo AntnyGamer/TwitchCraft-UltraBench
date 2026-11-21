@@ -68,7 +68,7 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           if($LASTEXITCODE -ne 0){throw 'Pinned Mineflayer install failed'}
           # Stock Mineflayer cannot run the 26.3-only patched-runtime test from the release ZIP.
-          node --test '--test-name-pattern=^(?!26\.3 is a native protocol target$)' Test-Players.cjs
+          node --test '--test-skip-pattern=26[.]3 is a native protocol target' Test-Players.cjs
           if($LASTEXITCODE -ne 0){throw 'Stock-compatible player simulator tests failed'}
           $source=Get-Content BenchPlayers.cjs -Raw
           if(-not $source.Contains('started !== null && (t >= c.seconds || (c.fourPhase && t >= 1020))')){throw 'Final-phase idle movement polling remains'}
