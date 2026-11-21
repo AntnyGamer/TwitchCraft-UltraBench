@@ -189,7 +189,7 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
         if($a.SchemaVersion -eq 5){
             $lines.Add('Minecraft '+$m.Players.MinecraftVersion+'; connected players: '+$a.PlayerCount+'; server-observed horizontal travel: '+(F $m.Players.ServerDistanceBlocks)+' blocks. Client CPU mean: '+(F $m.Players.NodeCpuCorePct)+' core %; resident memory mean: '+(F $m.Players.NodeWorkingMiB.Mean)+' MiB (separate from TwitchCraft/JVM).')
             if($m.Players.DamageProtectionVerified){
-                $lines.Add('Creative mode, Resistance V, full health and safe flight altitude verified for all simulated players.')
+                $lines.Add('Creative mode, Resistance V, full health and safe flight altitude verified for all simulated players. New anvil-compatible scenario flies at Y=300 (legacy Y=320 results are not comparable).')
             }
             $lines.Add('')
             $lines.Add('Client chunk deliveries count the increase between the first and last observed samples within each interval. Sample offsets are seconds from workload start.')
