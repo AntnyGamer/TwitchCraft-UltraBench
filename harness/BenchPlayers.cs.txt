@@ -43,7 +43,8 @@ internal sealed class BenchPlayers : IAsyncDisposable
             try {
             using var raw=new StreamWriter(Path.Combine(folder,"player-events.jsonl"));
             while(await process.StandardOutput.ReadLineAsync() is string line) {
-                await raw.WriteLineAsync(line); await raw.FlushAsync();
+                // Buffer raw telemetry until the reader closes; no forced disk flush on each timed sample.
+                await raw.WriteLineAsync(line);
                 try {
                     using var doc=JsonDocument.Parse(line); var e=doc.RootElement;
                     if(e.GetProperty("nonce").GetString()!=nonce || e.GetProperty("pid").GetInt32()!=process.Id) throw new InvalidDataException("Player identity mismatch.");
