@@ -37,8 +37,9 @@ REVIEWED-16
   remain available through the corresponding executable.
 
 - The ZIP includes Node.js for Windows x64 and the complete, pinned player
-  simulator. The pinned Mineflayer build currently supports Minecraft 26.1,
-  but not 26.3. Preflight rejects unsupported protocols before a benchmark.
+  simulator. Its bundled patched Mineflayer stack supports native Minecraft
+  26.3 (protocol 777); a standard npm install does not include those patches.
+  Preflight rejects unsupported protocols before a benchmark.
 - The repaired TwitchCraft checkout batches visible log updates at 50 ms
   intervals. The WPF probe still uses background priority and a two-second
   deadline. The same two-player heavy preflight delivered 12,000 chat lines
@@ -202,11 +203,11 @@ Using another source revision measures that revision's dispatcher behavior.
 
 MINECRAFT VERSION COMPATIBILITY
 -------------------------------
-The pinned Mineflayer version supports native Minecraft 26.1 but currently
-rejects 26.3. To benchmark a normal 26.3 configuration, supply an explicit
-supported server version/JAR override such as 26.1; the normal server config
-is unchanged. Preflight validates exact native protocol support and refuses
-silent version substitution.
+The bundled player runtime has pinned compatibility patches for native
+Minecraft 26.3 (protocol 777), as well as Minecraft 26.1. A fresh npm ci
+installs stock Mineflayer 4.39.0, NOT these bundled patches. Run the benchmark
+from the complete extracted ZIP and use a matching server version/JAR.
+Preflight checks exact native protocol support and refuses silent substitution.
 The upstream commit pins and official Node.js hash are listed in
 PLAYER-RUNTIME-SOURCES.json. Use a matching local server JAR and accepted EULA.
 
