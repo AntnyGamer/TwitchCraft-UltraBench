@@ -80,6 +80,7 @@ internal sealed class BenchOperation
     public double? DispatchedMs { get; set; }
     public double? HandlerCompletedMs { get; set; }
     public int? TokensCharged { get; set; }
+    public int TokenChargeEvents { get; set; }
     public bool? HandlerSucceeded { get; set; }
     public string? VerificationId { get; set; }
     public double? LatencyMs => HandlerCompletedMs.HasValue && SubmittedMs.HasValue ? HandlerCompletedMs-SubmittedMs : null;
