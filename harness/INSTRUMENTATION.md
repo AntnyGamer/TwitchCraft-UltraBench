@@ -139,7 +139,7 @@ scheduled. This frequency controls the additional world-physics workload.
 
 The isolated-build observer requires real handler success. A lightweight hook
 in the successful production paid-command callback records the actual charge
-without two extra token database reads during each measured command. After
+without two extra cached balance lookups during each measured command. After
 the timed window, independent balances for all 32 funded viewers must match
 each viewer's expected spend and the individual native charge observations.
 Historical per-command balance-read captures use a distinct comparison key.
