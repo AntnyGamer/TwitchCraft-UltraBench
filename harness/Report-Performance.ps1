@@ -98,7 +98,7 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
             if(-not [string]::IsNullOrWhiteSpace([string]$row.AuditPath) -and (Test-Path -LiteralPath $row.AuditPath -PathType Leaf)){
                 try {
                     $raw=Get-Content -Encoding UTF8 -LiteralPath $row.AuditPath -Raw | ConvertFrom-Json
-                    $lines.Add('  - RAW FAILED-CASE DIAGNOSTIC (not validated, not comparable): attempted seconds='+$raw.ActualSeconds+'/'+$raw.RequestedSeconds+'; command writes='+$raw.WrittenCommands+'/'+$raw.ScheduledCommands+'; handlers marked executed='+$raw.ExecutedCommands+'; dispatcher timeouts='+$raw.DispatcherProbeTimeouts+'; missed deadlines='+$raw.MissedDeadlines+'; shutdown graceful='+$raw.ShutdownGraceful+'. See original audit and raw monitor files.')
+                    $lines.Add('  - RAW FAILED-CASE DIAGNOSTIC (not validated, not comparable): attempted seconds='+$raw.ActualSeconds+'/'+$raw.RequestedSeconds+'; command writes='+$raw.WrittenCommands+'/'+$raw.ScheduledCommands+'; workload operations marked Executed='+$raw.ExecutedCommands+'; dispatcher timeouts='+$raw.DispatcherProbeTimeouts+'; missed deadlines='+$raw.MissedDeadlines+'; shutdown graceful='+$raw.ShutdownGraceful+'. See original audit and raw monitor files.')
                     Add-SchedulerDiagnostics $raw
                 } catch {$lines.Add('  - Raw audit could not be read: '+$_.Exception.Message)}
             }
@@ -211,7 +211,7 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
         $lines.Add('Real handler completion latency (verification excluded) P50 / P95 / P99 / max: '+(F $a.CommandLatencyMs.P50)+' / '+(F $a.CommandLatencyMs.P95)+' / '+(F $a.CommandLatencyMs.P99)+' / '+(F $a.CommandLatencyMs.Max)+' ms.')
         if($a.SchemaVersion -eq 5){
             $lines.Add('Minecraft '+$m.Players.MinecraftVersion+'; connected players: '+$a.PlayerCount+'; server-observed horizontal travel: '+(F $m.Players.ServerDistanceBlocks)+' blocks. Client CPU mean: '+(F $m.Players.NodeCpuCorePct)+' core %; resident memory mean: '+(F $m.Players.NodeWorkingMiB.Mean)+' MiB (separate from TwitchCraft/JVM).')
-            $lines.Add('Server-observed mean horizontal speed per active player: '+(F $m.Players.ServerMeanSpeedBlocksPerSecond)+' blocks/s; client-reported travel: '+(F $m.Players.ClientReportedDistanceBlocks)+' blocks; server/client distance ratio: '+(F $m.Players.ServerToClientDistanceRatio)+'. These are diagnostics, not a fixed-speed guarantee: sampled server positions can undercount turns.')
+            $lines.Add('Server-observed mean horizontal speed per active player: '+(F $m.Players.ServerMeanSpeedBlocksPerSecond)+' blocks/s; client-reported travel: '+(F $m.Players.ClientReportedDistanceBlocks)+' blocks; server/client distance ratio: '+(F $m.Players.ServerToClientDistanceRatio)+'. These are estimated travel diagnostics, not fixed-speed guarantees: sampled axis displacements may miss reversals or overstate diagonal travel, so they are not exact path lengths.')
             if($m.Players.DamageProtectionVerified){
                 $lines.Add('Creative mode, Resistance V, full health and safe flight altitude verified for all simulated players. New anvil-compatible scenario flies at Y=300 (legacy Y=320 results are not comparable).')
             }
