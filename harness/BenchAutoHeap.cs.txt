@@ -407,6 +407,9 @@ public partial class TwitchCraft
                     if (heartbeatTask.IsFaulted) heartbeatTask.GetAwaiter().GetResult();
                     if (playerProbes.IsFaulted) playerProbes.GetAwaiter().GetResult();
                     double nextCommand=issued<expected?(spike?BenchSpike.Due(issued,false):BenchSchedule.Due(issued,rate,phases,false)):seconds;
+                    // An overdue command with all slots occupied must not trigger 0.1 ms timer wakeups.
+                    if (pendingWork.Count >= 16 && issued < commandGoal)
+                        nextCommand = console.Clock.Elapsed.TotalSeconds + .005;
                     double nextChat=chat<expectedChat?(spike?BenchSpike.Due(chat,true):BenchSchedule.Due(chat,chatRate,phases,true)):seconds;
                     pacer.Wait((Math.Min(nextCommand,nextChat)-console.Clock.Elapsed.TotalSeconds)*1000,cts.Token);
                 }
