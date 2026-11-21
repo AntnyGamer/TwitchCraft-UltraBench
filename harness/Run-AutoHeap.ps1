@@ -46,7 +46,7 @@ $expectedCount=if($OnlyCase){$OnlyCase.Count}elseif($ExtraMode -ne 'Standard'){$
 if ($FourPhase -and ($Minutes -ne 20 -or $Repeats -ne 1)) {throw 'Automated four-phase requires exactly 20 minutes and one run.'}
 $serverWork=Join-Path $OutputFolder 'server-work'
 $planPath=Join-Path $OutputFolder 'autoheap-plan.json'
-$envs=@('TCB_PLAYER_NODE','TCB_PLAYER_SCRIPT','TCB_PLAYER_COUNT','TCB_JVM_AGENT','TCB_JVM_DIR','TCB_JVM_NONCE','TCB_LOCAL_PATH','TCB_HEAP_PHASE_MODE','TCB_HEAP_MODE','TCB_HEAP_CONFIG','TCB_BENCH_SERVER_DIR','TCB_DATA_DIR','TCB_HEAP_GB','TCB_PROFILE','TCB_WORKLOAD','TCB_SECONDS','TCB_READY_FLAG','TCB_START_FLAG','TCB_AUDIT','TCB_JAVA_SPAWN_FLAG','TCB_SYNTHETIC')
+$envs=@('TCB_PLAYER_NODE','TCB_PLAYER_SCRIPT','TCB_PLAYER_COUNT','TCB_JVM_AGENT','TCB_JVM_DIR','TCB_JVM_NONCE','TCB_LOCAL_PATH','TCB_HEAP_PHASE_MODE','TCB_HEAP_MODE','TCB_HEAP_CONFIG','TCB_BENCH_SERVER_DIR','TCB_DATA_DIR','TCB_HEAP_GB','TCB_PROFILE','TCB_WORKLOAD','TCB_SECONDS','TCB_READY_FLAG','TCB_START_FLAG','TCB_MONITOR_FINISH_FLAG','TCB_AUDIT','TCB_JAVA_SPAWN_FLAG','TCB_SYNTHETIC')
 $envs+=@('TCB_TWITCH_LOG_LINES','TCB_REGISTERED_COMMAND_SMOKE')
 $running=$null
 $javaIdentity=$null
@@ -364,7 +364,7 @@ try {
         Write-Host ('AUTO MINECRAFT ['+$idx+'/'+$expectedCount+']: '+$key) -ForegroundColor Cyan
         $caseDir=Join-Path $OutputFolder ('case_'+$idx+'_'+[Guid]::NewGuid().ToString('N').Substring(0,6))
         [void][IO.Directory]::CreateDirectory($caseDir)
-        $audit=Join-Path $caseDir 'audit.json';$ready=Join-Path $caseDir 'ready.json';$spawn=Join-Path $caseDir 'spawn.json';$go=Join-Path $caseDir 'go.flag'
+        $audit=Join-Path $caseDir 'audit.json';$ready=Join-Path $caseDir 'ready.json';$spawn=Join-Path $caseDir 'spawn.json';$go=Join-Path $caseDir 'go.flag';$finish=Join-Path $caseDir 'monitor-finished.flag'
         $pauseAfterCase=Join-Path $caseDir 'pause-after-case.flag'
         $data=Join-Path $caseDir 'data';[void][IO.Directory]::CreateDirectory($data)
         $monitor=Join-Path $caseDir 'monitor'
@@ -395,7 +395,7 @@ try {
             $env:TCB_TWITCH_LOG_LINES=[string]$TwitchLogLines
             $env:TCB_REGISTERED_COMMAND_SMOKE=$(if($RegisteredCommandSmoke){'1'}else{$null})
             $env:TCB_WORKLOAD=$test.Load;$env:TCB_SECONDS=[string]($Minutes*60)
-            $env:TCB_READY_FLAG=$ready;$env:TCB_JAVA_SPAWN_FLAG=$spawn;$env:TCB_START_FLAG=$go;$env:TCB_AUDIT=$audit
+            $env:TCB_READY_FLAG=$ready;$env:TCB_JAVA_SPAWN_FLAG=$spawn;$env:TCB_START_FLAG=$go;$env:TCB_MONITOR_FINISH_FLAG=$finish;$env:TCB_AUDIT=$audit
             $running=Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe) -WindowStyle Hidden -PassThru
             $runPid=$running.Id;$runStart=$running.StartTime.ToUniversalTime().Ticks
             $failureKind='Readiness'
@@ -422,7 +422,7 @@ try {
             $heapCommandHash=Confirm-JavaHeapArguments ([int]$r.JavaPid) ([long]$r.JavaStartUtcTicks) ([int]$test.HeapGB)
             $failureKind='Measurements'
             $consecutiveReadinessFailures=0
-            & (Join-Path $root 'TwitchCraftBench.ps1') -Mode Attach -Exe $exe -TargetPid $runPid -JavaPid ([int]$r.JavaPid) -Minutes $Minutes -IntervalSeconds 1 -Scenario $key -PhaseMode $(if($FourPhase){'FourPhase'}else{'Fixed'}) -WorkloadSource Synthetic -NoReportOpen -StartSignalFile $go -PauseAfterCaseFile $pauseAfterCase -OutputFolder $monitor
+            & (Join-Path $root 'TwitchCraftBench.ps1') -Mode Attach -Exe $exe -TargetPid $runPid -JavaPid ([int]$r.JavaPid) -Minutes $Minutes -IntervalSeconds 1 -Scenario $key -PhaseMode $(if($FourPhase){'FourPhase'}else{'Fixed'}) -WorkloadSource Synthetic -NoReportOpen -StartSignalFile $go -FinishSignalFile $finish -PauseAfterCaseFile $pauseAfterCase -OutputFolder $monitor
             if ($LASTEXITCODE -ne 0) {throw 'Monitor failed.'}
             # Maximum profile allows 60 s graceful Java shutdown; leave room
             # for Java flushing and WPF closure before declaring failure.
