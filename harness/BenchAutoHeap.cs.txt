@@ -188,6 +188,7 @@ public partial class TwitchCraft
         int dispatcherTimeouts=0,dispatcherAttempts=0;
         var heartbeat=new ConcurrentQueue<object>();
         var work=new List<Task<BenchOperation>>();
+        var pendingWork=new List<Task<BenchOperation>>(16);
         using var cts=new CancellationTokenSource();
         using var probeCts=new CancellationTokenSource();
         Task? probes=null;
@@ -363,7 +364,8 @@ public partial class TwitchCraft
                     int commandGoal=spike?BenchSpike.Goal(t,false):BenchSchedule.Goal(t,rate,seconds,phases,false);
                     while (issued<commandGoal && console.Clock.Elapsed.TotalSeconds<seconds)
                     {
-                        int backlog=work.Count(task=>!task.IsCompleted);
+                        pendingWork.RemoveAll(task=>task.IsCompleted);
+                        int backlog=pendingWork.Count;
                         maxBacklog=Math.Max(maxBacklog,backlog);
                         if (backlog>=16) break;
                         double due=spike?BenchSpike.Due(issued,false):BenchSchedule.Due(issued,rate,phases,false);
@@ -375,7 +377,9 @@ public partial class TwitchCraft
                             2=>"execute in minecraft:overworld run summon minecraft:zombie 0 80 0 {Tags:[\"tcb\"],NoAI:1b,PersistenceRequired:1b}",
                             3=>"kill @e[type=minecraft:zombie,tag=tcb]",_=>"list"
                         };
-                        work.Add(localPath ? Runtime.BenchLocalIRCAsync(due,cts.Token) : console.ExecuteAsync(command,"Workload",due,cts.Token));
+                        var task=localPath ? Runtime.BenchLocalIRCAsync(due,cts.Token) : console.ExecuteAsync(command,"Workload",due,cts.Token);
+                        work.Add(task);
+                        pendingWork.Add(task);
                         issued++;
                     }
                     int chatGoal=spike?BenchSpike.Goal(t,true):BenchSchedule.Goal(t,chatRate,seconds,phases,true);
