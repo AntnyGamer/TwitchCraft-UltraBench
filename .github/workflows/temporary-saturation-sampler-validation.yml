@@ -56,3 +56,19 @@ jobs:
           $text=Get-Content harness/BenchAutoHeap.cs.txt -Raw
           if(-not $text.Contains('pendingWork.Count >= 16 && issued < commandGoal') -or
              -not $text.Contains('nextCommand = console.Clock.Elapsed.TotalSeconds + .005;')){throw 'Saturated backlog guard not present'}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: harness/package-lock.json
+      - name: Verify player simulator behavior with pinned runtime
+        shell: pwsh
+        working-directory: harness
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          if($LASTEXITCODE -ne 0){throw 'Pinned Mineflayer install failed'}
+          npm test
+          if($LASTEXITCODE -ne 0){throw 'Player simulator tests failed'}
+          $source=Get-Content BenchPlayers.cjs -Raw
+          if(-not $source.Contains('started !== null && (t >= c.seconds || (c.fourPhase && t >= 1020))')){throw 'Final-phase idle movement polling remains'}
+
