@@ -173,9 +173,19 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
             $lines.Add('Simulated IRC '+$smoke.Command+' used the registered handler. Frame-to-handler-completion '+(F $smoke.DispatchCompletedMs)+' ms; frame-to-Minecraft verification '+(F $smoke.ServerVerifiedMs)+' ms; tokens charged '+$smoke.TokensCharged+'. This single pre-measurement check excludes Twitch network traffic.')
         }
         Add-SchedulerDiagnostics $a
+        if($a.RealCommandHandler -and $a.GameplayCommand -eq 'Mixed'){
+            $mixOps=@(Read-BenchJsonArray (Join-Path $caseDir 'operations.json') |
+                Where-Object {$_.Kind -in @('Workload','LocalIRC')})
+            $parts=@(foreach($command in @($a.CommandMix)){
+                $count=@($mixOps | Where-Object {$_.Command -ceq $command}).Count
+                $command+': '+$count
+            })
+            $lines.Add('Registered command mix (deterministic rotation): '+($parts -join '; ')+'.')
+            $lines.Add('Expected gameplay token spend: '+$a.ExpectedGameplayTokenSpend+'; !night cost: '+$a.GameplayNightCost+'; !weather cost: '+$a.GameplayWeatherCost+'.')
+        }
         $lines.Add('Commands scheduled / attempted / written / executed / failed / timed out: '+$a.ScheduledCommands+' / '+$a.AttemptedCommands+' / '+$a.WrittenCommands+' / '+$a.ExecutedCommands+' / '+$a.FailedCommands+' / '+$a.TimedOutCommands+'. Executed rate: '+(F $a.AchievedCommandRate)+'/s; chat rate: '+(F $a.AchievedChatRate)+'/s. Maximum backlog: '+$a.MaxBacklog+'; missed deadlines: '+$a.MissedDeadlines+'; timing drift: '+(F $a.TimingDriftMs)+' ms.')
         $lines.Add('')
-        $lines.Add('Registered-handler dispatch-to-Minecraft-state verification P50 / P95 / P99 / max: '+(F $a.CommandLatencyMs.P50)+' / '+(F $a.CommandLatencyMs.P95)+' / '+(F $a.CommandLatencyMs.P99)+' / '+(F $a.CommandLatencyMs.Max)+' ms.')
+        $lines.Add('Handler dispatch through Minecraft verification probe P50 / P95 / P99 / max: '+(F $a.CommandLatencyMs.P50)+' / '+(F $a.CommandLatencyMs.P95)+' / '+(F $a.CommandLatencyMs.P99)+' / '+(F $a.CommandLatencyMs.Max)+' ms.')
         if($a.SchemaVersion -eq 5){
             $lines.Add('Minecraft '+$m.Players.MinecraftVersion+'; connected players: '+$a.PlayerCount+'; server-observed horizontal travel: '+(F $m.Players.ServerDistanceBlocks)+' blocks. Client CPU mean: '+(F $m.Players.NodeCpuCorePct)+' core %; resident memory mean: '+(F $m.Players.NodeWorkingMiB.Mean)+' MiB (separate from TwitchCraft/JVM).')
             if($m.Players.DamageProtectionVerified){
@@ -190,10 +200,10 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
                 $lines.Add('| '+$window.Phase+' | '+$window.Player+' | '+(F $window.FirstSeconds)+' | '+(F $window.LastSeconds)+' | '+$window.Deliveries+' |')
             }
         }
-        if($a.RealCommandHandler){$lines.Add('Offline IRC end-to-end P50 / P95 / P99 / max: '+(F $a.EndToEndMs.P50)+' / '+(F $a.EndToEndMs.P95)+' / '+(F $a.EndToEndMs.P99)+' / '+(F $a.EndToEndMs.Max)+' ms. Stages are preserved in operations.json. This uses the real parser, command queue, registered !night gameplay handler, paid token handling and independently verified Minecraft state, starting at the line-receive boundary; no Twitch socket/network delay is measured.')}
-        if($a.LocalIRCPath){
+        if($a.RealCommandHandler){$lines.Add('Offline IRC end-to-end P50 / P95 / P99 / max: '+(F $a.EndToEndMs.P50)+' / '+(F $a.EndToEndMs.P95)+' / '+(F $a.EndToEndMs.P99)+' / '+(F $a.EndToEndMs.Max)+' ms. Stages are preserved in operations.json. Seven genuine registered TwitchCraft handlers are exercised, including !night and !weather. Every operation requires recorded handler success, correct token charging and a Minecraft time-query response; only !night has independently verified gameplay state. No Twitch network or outgoing Twitch reply delivery is measured.')}
+        if($a.RealCommandHandler){
             $lines.Add('')
-            $lines.Add('| Local IRC stage | P50 ms | P95 ms | P99 ms | Maximum ms |')
+            $lines.Add('| IRC stage | P50 ms | P95 ms | P99 ms | Maximum ms |')
             $lines.Add('| --- | ---: | ---: | ---: | ---: |')
             foreach($stage in $a.LocalIRCStagesMs.PSObject.Properties){$v=$stage.Value;$lines.Add('| '+$stage.Name+' | '+(F $v.P50)+' | '+(F $v.P95)+' | '+(F $v.P99)+' | '+(F $v.Max)+' |')}
         }
