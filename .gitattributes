@@ -1,0 +1,3 @@
+# UltraBench checksums cover the exact packaged file bytes.
+# Disable Git's platform-dependent line-ending conversion in the harness.
+harness/* -text

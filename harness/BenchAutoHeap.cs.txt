@@ -1,0 +1,510 @@
+﻿// Compiled ONLY into the temporary instrumented TwitchCraft copy.
+// Launches a genuine local Minecraft Java server using TwitchCraft's own
+// MinecraftRuntime.StartServerAsync. Does not connect to Twitch or touch
+// the user's existing server world or TwitchCraft configuration.
+using System;
+using System.Diagnostics;
+using System.Collections.Generic;
+using System.Collections.Concurrent;
+using System.Linq;
+using System.IO.Compression;
+using System.IO;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Threading;
+using TwitchCraft_V1.Setup;
+
+namespace TwitchCraft_V1;
+
+public sealed partial class MainHandler
+{
+    internal BenchConsole? _benchConsole;
+    private int _benchJavaPid;
+    private long _benchJavaStartTicks;
+    internal bool BenchShutdownGraceful { get; private set; }
+    internal int? BenchJavaExitCode { get; private set; }
+    internal void BenchObserveServerLine(string line) => _benchConsole?.OnLine(line);
+    internal static void BenchConfigureJava(ProcessStartInfo startInfo)
+    {
+        string agent=Environment.GetEnvironmentVariable("TCB_JVM_AGENT") ?? throw new InvalidOperationException("Missing JVM agent.");
+        // Ambient Java flags/agents would make heap comparisons ambiguous.
+        // Clear only the disposable child environment, never the user's globals.
+        foreach(string key in new[] { "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS" }) startInfo.Environment.Remove(key);
+        startInfo.ArgumentList.Add("-javaagent:"+Path.GetFullPath(agent));
+    }
+
+    internal async Task<(int Pid, long StartTicks)> BenchStartLocalServerAsync(TwitchCraftConfig config, CancellationToken ct)
+    {
+        // Apply the requested server properties BEFORE Java reads them. The
+        // unmodified server lifecycle would otherwise only reapply changed
+        // properties after Minecraft reports readiness, too late for this run.
+        if (config.Settings.RemoteControlEnabled)
+            throw new InvalidOperationException("Benchmark must own its disposable local server.");
+        string expectedDir = Environment.GetEnvironmentVariable("TCB_BENCH_SERVER_DIR")
+            ?? throw new InvalidOperationException("Missing private benchmark server directory.");
+        if (!Path.GetFullPath(config.Server.ServerDirectory).Equals(
+            Path.GetFullPath(expectedDir), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Refusing to modify a server directory outside the private benchmark world.");
+        _benchConsole=new BenchConsole(BenchSendLocalCommandAsync);
+        SetConfig(config);
+        string propertiesPath = ServerPropertyEditor.GetPropertiesPath(config);
+        string applied = ServerPropertyEditor.ApplyProfile(config);
+        _lastServerPropertiesContent = applied;
+        _lastServerPropertiesPath = propertiesPath;
+        string[] properties = File.ReadAllLines(propertiesPath);
+        bool HasProperty(string key, string value) => Array.Exists(properties,
+            line => string.Equals(line.Trim(), key + "=" + value, StringComparison.OrdinalIgnoreCase));
+        if (!HasProperty("view-distance", config.Settings.ViewDistance.ToString(System.Globalization.CultureInfo.InvariantCulture)) ||
+            !HasProperty("simulation-distance", config.Settings.SimulationDistance.ToString(System.Globalization.CultureInfo.InvariantCulture)) ||
+            !HasProperty("server-ip", "127.0.0.1") ||
+            !HasProperty("server-port", "25597") ||
+            !HasProperty("level-name", "world") ||
+            !HasProperty("online-mode", "false") ||
+            !HasProperty("enforce-secure-profile", "false") ||
+            !HasProperty("allow-flight", "true") ||
+            !HasProperty("gamemode", "creative") ||
+            !HasProperty("force-gamemode", "true") ||
+            (MinecraftVersionSupport.GetVersion(config.Server.MinecraftVersion).DataPackFormatMajor >= 57 && !HasProperty("pause-when-empty-seconds", "0")) ||
+            !HasProperty("enable-jmx-monitoring", "true") ||
+            !HasProperty("rcon.port", "25598") ||
+            string.IsNullOrWhiteSpace(config.Server.RCON.Password) ||
+            !HasProperty("rcon.password", config.Server.RCON.Password))
+            throw new InvalidDataException("Actual server.properties does not match the requested isolated benchmark profile.");
+        _minecraftSession.ServerExitExpected = false;
+        await StartServerAsync(config, ct).ConfigureAwait(false);
+        _ = Task.Run(() => ReadOutputAsync(ct), ct);
+        _ = Task.Run(() => ReadErrorAsync(ct), ct);
+        await VerifyServerProcessAsync(ct).ConfigureAwait(false);
+        var process = _minecraftSession.Process ?? throw new InvalidOperationException("Minecraft Java process missing.");
+        string identityPath=Path.Combine(Environment.GetEnvironmentVariable("TCB_JVM_DIR")!,"jvm-identity.json");
+        var wait=Stopwatch.StartNew();
+        while (!File.Exists(identityPath) && wait.Elapsed.TotalSeconds<90)
+        {
+            if (process.HasExited) throw new IOException("Java launcher exited before JVM identity.");
+            await Task.Delay(100,ct).ConfigureAwait(false);
+        }
+        if (!File.Exists(identityPath))
+            throw new TimeoutException("The Java launcher did not produce JVM agent startup evidence within 90 seconds. Check the Java runtime and server JAR. Use -BenchmarkJavaExe to select the JDK's bin\\java.exe directly.");
+        using var identity=JsonDocument.Parse(File.ReadAllText(identityPath));
+        var root=identity.RootElement;
+        if (root.GetProperty("Nonce").GetString()!=Environment.GetEnvironmentVariable("TCB_JVM_NONCE"))
+            throw new InvalidDataException("JVM identity nonce mismatch.");
+        int actualPid=root.GetProperty("Pid").GetInt32();
+        using var actual=Process.GetProcessById(actualPid);
+        _benchJavaPid=actualPid; _benchJavaStartTicks=actual.StartTime.ToUniversalTime().Ticks;
+        return (actualPid,actual.StartTime.ToUniversalTime().Ticks);
+    }
+
+    internal bool BenchLocalServerReady => _minecraftSession.ServerReady && _minecraftSession.Process is { HasExited: false };
+    internal bool BenchLocalServerRunning => _minecraftSession.Process is { HasExited: false };
+
+    internal async Task BenchSendLocalCommandAsync(string command, CancellationToken ct)
+    {
+        var process = _minecraftSession.Process ?? throw new InvalidOperationException("Minecraft Java process is missing.");
+        if (process.HasExited) throw new IOException("Minecraft Java server exited unexpectedly.");
+        await _minecraftSession.WriteGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await process.StandardInput.WriteLineAsync(command.AsMemory(), ct).ConfigureAwait(false);
+            await process.StandardInput.FlushAsync(ct).ConfigureAwait(false);
+        }
+        finally { _minecraftSession.WriteGate.Release(); }
+    }
+
+    internal async Task BenchStopLocalServerAsync()
+    {
+        bool stopWritten=false;
+        BenchShutdownGraceful=false; BenchJavaExitCode=null;
+        try
+        {
+            using var actual=Process.GetProcessById(_benchJavaPid);
+            if(actual.StartTime.ToUniversalTime().Ticks!=_benchJavaStartTicks) throw new IOException("JVM identity changed before shutdown.");
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            await BenchSendLocalCommandAsync("stop",timeout.Token).ConfigureAwait(false);
+            stopWritten=true;
+            await actual.WaitForExitAsync().WaitAsync(GracefulShutdownTimeout).ConfigureAwait(false);
+            BenchJavaExitCode=actual.ExitCode;
+            BenchShutdownGraceful=actual.ExitCode==0;
+        }
+        catch { /* A crash or graceful timeout remains explicitly invalid. */ }
+        await StopProcessSafeAsync(waitBriefly: stopWritten && BenchShutdownGraceful).ConfigureAwait(false);
+    }
+}
+
+public partial class TwitchCraft
+{
+    private sealed record QueueProbe(double QueuedMs, double? LatencyMs);
+
+    private async Task<QueueProbe[]> BenchProbeQueueAsync(
+        BenchClock clock, int seconds, DispatcherPriority priority, CancellationToken ct)
+    {
+        var samples = new List<QueueProbe>();
+        while (!ct.IsCancellationRequested && clock.Elapsed.TotalSeconds < seconds)
+        {
+            double queued = clock.Elapsed.TotalMilliseconds;
+            var callback = Dispatcher.InvokeAsync(() => clock.Elapsed.TotalMilliseconds - queued, priority, ct);
+            double? latency = null;
+            try { latency = await callback.Task.WaitAsync(TimeSpan.FromSeconds(2), ct).ConfigureAwait(false); }
+            catch (TimeoutException) { callback.Abort(); }
+            samples.Add(new(queued, latency is <= 2000 ? latency : null));
+            await Task.Delay(TimeSpan.FromSeconds(1), ct).ConfigureAwait(false);
+        }
+        return samples.ToArray();
+    }
+
+    private void BeginBenchHeap()
+    {
+        if (Interlocked.Exchange(ref _benchRunning, 1) != 0) return;
+        _ = RunBenchHeapAsync();
+    }
+
+    private async Task RunBenchHeapAsync()
+    {
+        string Env(string name) => Environment.GetEnvironmentVariable(name) ?? "";
+        string auditPath=Env("TCB_AUDIT"), readyPath=Env("TCB_READY_FLAG"), startPath=Env("TCB_START_FLAG");
+        string profile=Env("TCB_PROFILE"), load=Env("TCB_WORKLOAD");
+        int seconds=int.Parse(Env("TCB_SECONDS")), heap=int.Parse(Env("TCB_HEAP_GB"));
+        bool phases=Env("TCB_HEAP_PHASE_MODE")=="1", localPath=Env("TCB_LOCAL_PATH")=="1";
+        bool runRegisteredSmoke = Env("TCB_REGISTERED_COMMAND_SMOKE") == "1";
+        string retentionOverride = Env("TCB_TWITCH_LOG_LINES");
+        object? registeredCommandSmoke = null;
+        int chat=0, missedDeadlines=0, missedChatDeadlines=0, maxBacklog=0, failures=0, javaPid=0;
+        long javaTicks=0, startEpochMs=0, endEpochMs=0;
+        long measureStartTimestamp=0;
+        bool intervalFinished=false;
+        bool ready=false, propertiesVerified=false, forceLoaded=false;
+        string? error=null;
+        int? effectiveView=null,effectiveSimulation=null;
+        string effectiveSource="Unavailable: server debug report does not expose these settings";
+        double startupMs=0,shutdownMs=0,actualSeconds=0,maxLatenessMs=0,maxChatLatenessMs=0;
+        double schedulerMaxGapMs = 0, schedulerMaxGapAtMs = 0;
+        double? startSignalObservedMs = null, playersReleasedMs = null, firstSchedulerLoopMs = null;
+        double? firstCommandMissAtMs = null, firstChatMissAtMs = null;
+        var dispatcherTimes=new List<double>();
+        var dispatcherObservations=new List<object>();
+        var chatWindows=Enumerable.Range(0,Math.Clamp(seconds,0,1800)).Select(i=>new BenchChatWindow { Second=i }).ToArray();
+        int dispatcherTimeouts=0,dispatcherAttempts=0;
+        var heartbeat=new ConcurrentQueue<object>();
+        var work=new List<Task<BenchOperation>>();
+        var pendingWork=new List<Task<BenchOperation>>(16);
+        using var cts=new CancellationTokenSource();
+        using var probeCts=new CancellationTokenSource();
+        Task? probes=null;
+        Task<QueueProbe[]>? inputProbes = null, renderProbes = null;
+        Task? heartbeatTask=null;
+        Task? playerProbes=null;
+        BenchPlayers? players=null;
+        int playerCount=int.Parse(Env("TCB_PLAYER_COUNT"));
+        var boot=Stopwatch.StartNew();
+        var settings=BenchSettings(profile);
+        bool spike=load=="ChatSpike";
+        int rate=load=="Low"?1:load=="Normal"?2:8;
+        int chatRate=load=="Low"?1:load=="Normal"?20:100;
+        int expected=spike?BenchSpike.Goal(seconds,false):phases?3720:seconds*rate, expectedChat=spike?BenchSpike.Goal(seconds,true):phases?44400:seconds*chatRate;
+        try
+        {
+            if (retentionOverride.Length > 0 && retentionOverride != "0")
+            {
+                if (profile != "Maximum" || retentionOverride is not ("250" or "5000"))
+                    throw new InvalidDataException("Invalid controlled log retention experiment.");
+                settings.MaxVisibleTwitchLogLines = int.Parse(retentionOverride);
+            }
+            if (seconds<60 || seconds>1800 || heap is not (2 or 4 or 8 or 16) ||
+                load is not ("Low" or "Normal" or "Heavy" or "FourPhase" or "ChatSpike") ||
+                (spike && (profile!="Normal" || heap!=4 || seconds!=120 || phases || !localPath)) ||
+                (phases && (load!="FourPhase" || seconds!=1200)) || (!phases && load=="FourPhase"))
+                throw new InvalidDataException("Invalid benchmark plan.");
+            var config=Newtonsoft.Json.JsonConvert.DeserializeObject<TwitchCraftConfig>(File.ReadAllText(Env("TCB_HEAP_CONFIG")))
+                ?? throw new InvalidDataException("Missing isolated server config.");
+            // Only the separately requested local-path experiment removes rate
+            // policy limits. The four matrix profiles remain exactly intact.
+            if (localPath)
+            {
+                settings.ViewerCommandLimitPerMinute=0; settings.ChannelCommandLimitPerMinute=0;
+                settings.GlobalGameCommandCooldownEnabled=false;
+            }
+            if(playerCount<1 || playerCount>8) throw new InvalidDataException("Invalid live player count.");
+            settings.MultiplayerEnabled=true; settings.RequireOnlineMode=false; settings.WhitelistEnabled=false;
+            config.Server.MaxPlayers=Math.Max(2,playerCount);
+            config.Settings=settings; config.Server.MemoryMinGB=2; config.Server.MemoryMaxGB=heap;
+            var identity=await Runtime.BenchStartLocalServerAsync(config,cts.Token);
+            propertiesVerified=true; javaPid=identity.Pid; javaTicks=identity.StartTicks;
+            BenchStats.AtomicJson(Env("TCB_JAVA_SPAWN_FLAG"),new { JavaPid=javaPid,JavaStartUtcTicks=javaTicks });
+            Shell.Navigate(ShellPage.Main);
+            while (!Runtime.BenchLocalServerReady && boot.Elapsed.TotalMinutes<5)
+            {
+                if (!Runtime.BenchLocalServerRunning) throw new IOException("Minecraft exited before readiness.");
+                await Task.Delay(100);
+            }
+            if (!Runtime.BenchLocalServerReady) throw new TimeoutException("Minecraft readiness timed out.");
+            ready=true; startupMs=boot.Elapsed.TotalMilliseconds;
+            await Runtime.BenchSendLocalCommandAsync("scoreboard objectives add tcb dummy",cts.Token);
+            var console=Runtime._benchConsole!;
+            var loaded=await console.ExecuteAsync("forceload add 0 0","Setup",0,cts.Token);
+            var query=await console.ExecuteAsync("forceload query 0 0","Setup",0,cts.Token);
+            if (loaded.Status!="Executed" || query.Status!="Executed") throw new InvalidDataException("Could not verify forced chunk loading.");
+            forceLoaded=true;
+            // Vanilla diagnostic command is capability-tested before timing.
+            // The report contains the server's applied/clamped values, rather
+            // than merely rereading our requested server.properties file.
+            // perf start (1.18+) writes a diagnostic ZIP after ten seconds.
+            // Its profiler is finished before our warmup/measurement begins.
+            var debug=await console.ExecuteAsync("perf start","Setup",0,cts.Token);
+            if (debug.Status!="Executed")
+                throw new InvalidDataException("Minecraft could not start the effective-settings diagnostic.");
+            string debugDir=Path.Combine(config.Server.ServerDirectory,"debug");
+            var reportWait=Stopwatch.StartNew();
+            string? effectiveReport=null;
+            while (effectiveReport==null && reportWait.Elapsed.TotalSeconds<40)
+            {
+                if (Directory.Exists(debugDir)) foreach (string zip in Directory.GetFiles(debugDir,"*.zip",SearchOption.AllDirectories).OrderByDescending(File.GetLastWriteTimeUtc))
+                {
+                    // Minecraft may publish the directory entry before it finishes the ZIP.
+                    try
+                    {
+                        using var archive=ZipFile.OpenRead(zip);
+                        var entry=archive.Entries.FirstOrDefault(e=>e.FullName.EndsWith("server.properties.txt",StringComparison.OrdinalIgnoreCase) || e.FullName.EndsWith("server.properties",StringComparison.OrdinalIgnoreCase));
+                        if (entry==null) continue;
+                        using var reader=new StreamReader(entry.Open());
+                        effectiveReport=reader.ReadToEnd();
+                        break;
+                    }
+                    catch (InvalidDataException) { }
+                    catch (IOException) { }
+                }
+                if (effectiveReport==null) await Task.Delay(100,cts.Token);
+            }
+            if (effectiveReport==null)
+                throw new InvalidDataException("Minecraft did not publish a readable effective-settings report before the setup deadline.");
+            foreach (string line in effectiveReport.Split('\n'))
+            {
+                var parts=line.Trim().Split('=',2);
+                if (parts.Length!=2 || !int.TryParse(parts[1],out int value)) continue;
+                if (parts[0]=="view-distance") effectiveView=value;
+                if (parts[0]=="simulation-distance") effectiveSimulation=value;
+            }
+            if (effectiveView is not (>=1 and <=32) || effectiveSimulation is not (>=1 and <=32))
+                throw new InvalidDataException("Minecraft's effective-settings report lacks usable view and simulation distances.");
+            File.WriteAllText(Path.Combine(Path.GetDirectoryName(auditPath)!,"effective-server.properties.txt"),effectiveReport);
+            effectiveSource="Minecraft debug report (runtime properties; chunk residency separately checked)";
+            if (localPath) Runtime.BenchEnableLocalPath();
+            players=new BenchPlayers(console,Path.GetDirectoryName(auditPath)!,playerCount,Env("TCB_JVM_NONCE"));
+            await players.StartAsync(config.Server.MinecraftVersion,seconds,phases,cts.Token);
+            if (runRegisteredSmoke)
+                registeredCommandSmoke = await Runtime.BenchRegisteredCommandSmokeAsync(cts.Token);
+            // Same seed, world type and warmup for every heap/profile case.
+            await Task.Delay(5000);
+            BenchStats.AtomicJson(readyPath,new { JavaPid=javaPid,JavaStartUtcTicks=javaTicks,HeapGB=heap });
+            var wait=Stopwatch.StartNew();
+            while (!File.Exists(startPath) && wait.Elapsed.TotalSeconds<120) await Task.Delay(10);
+            using var go=JsonDocument.Parse(File.ReadAllText(startPath));
+            long timestamp=go.RootElement.GetProperty("StartTimestamp").GetInt64();
+            if(go.RootElement.GetProperty("Frequency").GetInt64()!=Stopwatch.Frequency) throw new InvalidDataException("Monitor/workload clock frequencies differ.");
+            measureStartTimestamp=timestamp;
+            startEpochMs=go.RootElement.GetProperty("EpochMs").GetInt64();
+            console.Clock.StartAt(timestamp);
+            startSignalObservedMs = console.Clock.Elapsed.TotalMilliseconds;
+            await players.BeginAsync();
+            playersReleasedMs = console.Clock.Elapsed.TotalMilliseconds;
+            // Probes execute on workers. Only the measured dispatcher callback
+            // runs on WPF, once per second. This is queue latency, not rendering.
+            heartbeatTask=Task.Run(async () => {
+                while (!probeCts.IsCancellationRequested && console.Clock.Elapsed.TotalSeconds<seconds)
+                {
+                    double before=console.Clock.Elapsed.TotalMilliseconds;
+                    var tick=await console.ExecuteAsync("time query gametime","Heartbeat",before/1000,probeCts.Token,true);
+                    heartbeat.Enqueue(new { AtMs=tick.AckMs,GameTick=tick.Result,Status=tick.Status });
+                    await Task.Delay(TimeSpan.FromSeconds(1),probeCts.Token).ConfigureAwait(false);
+                }
+            });
+            probes=Task.Run(async () => {
+                while (!probeCts.IsCancellationRequested && console.Clock.Elapsed.TotalSeconds<seconds)
+                {
+                    dispatcherAttempts++;
+                    double queued=console.Clock.Elapsed.TotalMilliseconds;
+                    var callback=Dispatcher.InvokeAsync(()=>console.Clock.Elapsed.TotalMilliseconds-queued,DispatcherPriority.Background,probeCts.Token);
+                    try {
+                        double delay=await callback.Task.WaitAsync(TimeSpan.FromSeconds(2),probeCts.Token).ConfigureAwait(false);
+                        dispatcherTimes.Add(delay);
+                        dispatcherObservations.Add(new { QueuedMs=queued,LatencyMs=(double?)delay,Status="Completed" });
+                    }
+                    catch (TimeoutException) {
+                        dispatcherTimeouts++; callback.Abort();
+                        dispatcherObservations.Add(new { QueuedMs=queued,LatencyMs=(double?)null,Status="TimedOut" });
+                    }
+                    await Task.Delay(TimeSpan.FromSeconds(1),probeCts.Token).ConfigureAwait(false);
+                }
+            });
+            inputProbes = Task.Run(() => BenchProbeQueueAsync(console.Clock, seconds, DispatcherPriority.Input, probeCts.Token));
+            renderProbes = Task.Run(() => BenchProbeQueueAsync(console.Clock, seconds, DispatcherPriority.Render, probeCts.Token));
+            playerProbes=Task.Run(async () => {
+                while(!probeCts.IsCancellationRequested && console.Clock.Elapsed.TotalSeconds<seconds) {
+                    double before=console.Clock.Elapsed.TotalMilliseconds;
+                    await players.ProbeAsync(probeCts.Token).ConfigureAwait(false);
+                    await Task.Delay(TimeSpan.FromMilliseconds(Math.Max(1,1000-(console.Clock.Elapsed.TotalMilliseconds-before))),probeCts.Token).ConfigureAwait(false);
+                }
+            });
+            await Task.Run(() => {
+                using var pacer=new BenchPacer();
+                int issued=0;
+                double previousLoopMs = 0;
+                while (console.Clock.Elapsed.TotalSeconds<seconds)
+                {
+                    double t=console.Clock.Elapsed.TotalSeconds;
+                    double loopMs = t * 1000;
+                    firstSchedulerLoopMs ??= loopMs;
+                    if (loopMs - previousLoopMs > schedulerMaxGapMs)
+                    {
+                        schedulerMaxGapMs = loopMs - previousLoopMs;
+                        schedulerMaxGapAtMs = loopMs;
+                    }
+                    previousLoopMs = loopMs;
+                    int commandGoal=spike?BenchSpike.Goal(t,false):BenchSchedule.Goal(t,rate,seconds,phases,false);
+                    while (issued<commandGoal && console.Clock.Elapsed.TotalSeconds<seconds)
+                    {
+                        pendingWork.RemoveAll(task=>task.IsCompleted);
+                        int backlog=pendingWork.Count;
+                        maxBacklog=Math.Max(maxBacklog,backlog);
+                        if (backlog>=16) break;
+                        double due=spike?BenchSpike.Due(issued,false):BenchSchedule.Due(issued,rate,phases,false);
+                        double late=console.Clock.Elapsed.TotalMilliseconds-due*1000;
+                        maxLatenessMs=Math.Max(maxLatenessMs,late);
+                        if (late>250) { missedDeadlines++; firstCommandMissAtMs ??= due * 1000 + late; }
+                        string command=(issued%5) switch {
+                            0=>"time set day",1=>"weather clear",
+                            2=>"execute in minecraft:overworld run summon minecraft:zombie 0 80 0 {Tags:[\"tcb\"],NoAI:1b,PersistenceRequired:1b}",
+                            3=>"kill @e[type=minecraft:zombie,tag=tcb]",_=>"list"
+                        };
+                        var task=localPath ? Runtime.BenchLocalIRCAsync(due,cts.Token) : console.ExecuteAsync(command,"Workload",due,cts.Token);
+                        work.Add(task);
+                        pendingWork.Add(task);
+                        issued++;
+                    }
+                    int chatGoal=spike?BenchSpike.Goal(t,true):BenchSchedule.Goal(t,chatRate,seconds,phases,true);
+                    while (chat<chatGoal && console.Clock.Elapsed.TotalSeconds<seconds)
+                    {
+                        double dueMs=(spike?BenchSpike.Due(chat,true):BenchSchedule.Due(chat,chatRate,phases,true))*1000;
+                        double submittedMs=console.Clock.Elapsed.TotalMilliseconds;
+                        if(submittedMs>=seconds*1000.0) break;
+                        double late=submittedMs-dueMs;
+                        chatWindows[(int)(dueMs/1000)].Add(submittedMs,dueMs);
+                        maxChatLatenessMs=Math.Max(maxChatLatenessMs,late);
+                        if(late>250) { missedChatDeadlines++; firstChatMissAtMs ??= submittedMs; }
+                        Main.AddChatLogLine("[BENCH SYNTHETIC CHAT] viewer"+(chat%100)+" line "+chat); chat++;
+                    }
+                    if (!Runtime.BenchLocalServerRunning) throw new IOException("Minecraft exited during measurement.");
+                    players.ThrowIfFailed();
+                    if (probes.IsFaulted) probes.GetAwaiter().GetResult();
+                    if (heartbeatTask.IsFaulted) heartbeatTask.GetAwaiter().GetResult();
+                    if (playerProbes.IsFaulted) playerProbes.GetAwaiter().GetResult();
+                    double nextCommand=issued<expected?(spike?BenchSpike.Due(issued,false):BenchSchedule.Due(issued,rate,phases,false)):seconds;
+                    double nextChat=chat<expectedChat?(spike?BenchSpike.Due(chat,true):BenchSchedule.Due(chat,chatRate,phases,true)):seconds;
+                    pacer.Wait((Math.Min(nextCommand,nextChat)-console.Clock.Elapsed.TotalSeconds)*1000,cts.Token);
+                }
+            });
+            actualSeconds=console.Clock.Elapsed.TotalSeconds; endEpochMs=startEpochMs+(long)(actualSeconds*1000);
+            intervalFinished=true;
+            // Boundary checks are diagnostic-only and excluded from workload counts.
+            var lastTick=await console.ExecuteAsync("time query gametime","Boundary",seconds,cts.Token,true);
+            heartbeat.Enqueue(new { AtMs=lastTick.AckMs,GameTick=lastTick.Result,Status=lastTick.Status });
+            await probes;
+            await Task.WhenAll(inputProbes, renderProbes);
+            await heartbeatTask;
+            await playerProbes;
+            await Task.WhenAll(work).WaitAsync(TimeSpan.FromSeconds(6));
+            if (work.Count!=expected || work.Any(task=>task.Result.Status!="Executed") || chat!=expectedChat)
+                throw new InvalidDataException("Scheduled workload was missing, rejected, failed or unacknowledged.");
+            if (missedDeadlines>0 || missedChatDeadlines>0 || console.PauseLines>0) throw new InvalidDataException("Missed workload deadlines or server pause detected.");
+            // Leave both processes alive while the monitor completes its final sample.
+            await Task.Delay(5000);
+        }
+        catch (Exception ex)
+        {
+            failures++; error=ex.ToString();
+            if(!intervalFinished && startEpochMs>0 && Runtime._benchConsole!=null) {
+                actualSeconds=Runtime._benchConsole.Clock.Elapsed.TotalSeconds;
+                endEpochMs=startEpochMs+(long)(actualSeconds*1000);
+            }
+        }
+        finally
+        {
+            probeCts.Cancel();
+            if (probes!=null) try { await probes; } catch (OperationCanceledException) { } catch (Exception ex) { if(error==null) failures++; error+=" Probe: "+ex; }
+            foreach (var priorityProbe in new[] { inputProbes, renderProbes })
+            {
+                if (priorityProbe == null) continue;
+                try { await priorityProbe; }
+                catch (OperationCanceledException) { }
+                catch (Exception ex) { if(error==null) failures++; error+=" Priority probe: "+ex; }
+            }
+            if (heartbeatTask!=null) try { await heartbeatTask; } catch (OperationCanceledException) { } catch (Exception ex) { if(error==null) failures++; error+=" Heartbeat: "+ex; }
+            if (playerProbes!=null) try { await playerProbes; } catch (OperationCanceledException) { } catch (Exception ex) { if(error==null) failures++; error+=" Player probes: "+ex; }
+            if(players!=null) {
+                try {await players.DisposeAsync();}
+                catch(Exception ex) {failures++; error+=" Player cleanup: "+ex;}
+                if(!players.Graceful) {failures++; error+=" Live player simulation did not finish cleanly.";}
+            }
+            var stop=Stopwatch.StartNew();
+            try { await Runtime.BenchStopLocalServerAsync(); }
+            catch (Exception ex) { failures++; error+=" Cleanup: "+ex; }
+            if(!Runtime.BenchShutdownGraceful) { failures++; error+=" Java did not acknowledge a graceful zero-exit shutdown."; }
+            shutdownMs=stop.Elapsed.TotalMilliseconds; cts.Cancel();
+            try
+            {
+                var console=Runtime._benchConsole;
+                var operations=console?.Operations.ToArray() ?? Array.Empty<BenchOperation>();
+                var workload=operations.Where(o=>o.Kind is "Workload" or "LocalIRC").ToArray();
+                BenchStats.AtomicJson(Path.Combine(Path.GetDirectoryName(auditPath)!,"operations.json"),operations);
+                BenchStats.AtomicJson(Path.Combine(Path.GetDirectoryName(auditPath)!,"heartbeats.json"),heartbeat.ToArray());
+                BenchStats.AtomicJson(Path.Combine(Path.GetDirectoryName(auditPath)!,"chat-windows.json"),chatWindows);
+                BenchStats.AtomicJson(Path.Combine(Path.GetDirectoryName(auditPath)!,"dispatcher-probes.json"),dispatcherObservations);
+                BenchStats.AtomicJson(auditPath,new {
+                    SchemaVersion=5,Profile=profile,Workload=load,HeapGB=heap,
+                    PlayerSimulation=true,PlayerCount=playerCount,PlayerScenario="CreativeFlightSquare128-v4",PlayerNonce=Env("TCB_JVM_NONCE"),
+                    RequestedViewDistance=settings.ViewDistance,RequestedSimulationDistance=settings.SimulationDistance,
+                    EffectiveViewDistance=effectiveView,EffectiveSimulationDistance=effectiveSimulation,EffectiveSettingsSource=effectiveSource,
+                    RequestedLowResourceMode=settings.LowResourceModeEnabled,RequestedMinHeapGB=2,
+                    EffectiveTwitchLogLines=Runtime.MaxVisibleTwitchLogLines, RegisteredCommandSmoke=registeredCommandSmoke,
+                    PhaseMode=phases?"FourPhase":"Fixed",ExpectedConsoleCommands=expected,ExpectedSyntheticChatLines=expectedChat,
+                    JavaPid=javaPid,JavaStartUtcTicks=javaTicks,ServerReady=ready,StartupPropertiesVerified=propertiesVerified,ForcedChunkVerified=forceLoaded,
+                    RequestedSeconds=seconds,ActualSeconds=actualSeconds,MeasureStartEpochMs=startEpochMs,MeasureEndEpochMs=endEpochMs,
+                    MeasureStartTimestamp=measureStartTimestamp,MonotonicFrequency=Stopwatch.Frequency,
+                    ConsoleCommands=workload.Count(o=>o.Status=="Executed"),ScheduledCommands=expected,AttemptedCommands=workload.Length,
+                    WrittenCommands=workload.Count(o=>o.WrittenMs.HasValue),ExecutedCommands=workload.Count(o=>o.Status=="Executed"),
+                    FailedCommands=workload.Count(o=>o.Status is "Failed" or "Rejected"),TimedOutCommands=workload.Count(o=>o.Status=="TimedOut"),
+                    PendingCommands=workload.Count(o=>o.Status=="Attempted"),MissedDeadlines=missedDeadlines,MissedChatDeadlines=missedChatDeadlines,MaxBacklog=maxBacklog,MaxLatenessMs=maxLatenessMs,MaxChatLatenessMs=maxChatLatenessMs,
+                    AchievedCommandRate=actualSeconds>0?workload.Count(o=>o.Status=="Executed")/actualSeconds:0,
+                    AchievedChatRate=actualSeconds>0?chat/actualSeconds:0,TimingDriftMs=(actualSeconds-seconds)*1000,
+                    SyntheticChatLines=chat,Failures=failures,PauseLines=console?.PauseLines??0,
+                    CommandLatencyMs=BenchStats.Distribution(workload.Where(o=>o.LatencyMs.HasValue).Select(o=>o.LatencyMs!.Value)),
+                    EndToEndMs=BenchStats.Distribution(workload.Where(o=>o.EndToEndMs.HasValue).Select(o=>o.EndToEndMs!.Value)),
+                    LocalIRCStagesMs=new {
+                        ReceiveToParse=BenchStats.Distribution(workload.Where(o=>o.ReceivedMs.HasValue && o.ParsedMs.HasValue).Select(o=>o.ParsedMs!.Value-o.ReceivedMs!.Value)),
+                        ParseToQueue=BenchStats.Distribution(workload.Where(o=>o.ParsedMs.HasValue && o.QueuedMs.HasValue).Select(o=>o.QueuedMs!.Value-o.ParsedMs!.Value)),
+                        QueueToDispatch=BenchStats.Distribution(workload.Where(o=>o.QueuedMs.HasValue && o.DispatchedMs.HasValue).Select(o=>o.DispatchedMs!.Value-o.QueuedMs!.Value)),
+                        DispatchToSubmit=BenchStats.Distribution(workload.Where(o=>o.DispatchedMs.HasValue && o.SubmittedMs.HasValue).Select(o=>o.SubmittedMs!.Value-o.DispatchedMs!.Value)),
+                        SubmitToWrite=BenchStats.Distribution(workload.Where(o=>o.SubmittedMs.HasValue && o.WrittenMs.HasValue).Select(o=>o.WrittenMs!.Value-o.SubmittedMs!.Value)),
+                        SubmitToAck=BenchStats.Distribution(workload.Where(o=>o.LatencyMs.HasValue).Select(o=>o.LatencyMs!.Value))
+                    },
+                    DispatcherLatencyMs=BenchStats.Distribution(dispatcherTimes),DispatcherProbeTimeouts=dispatcherTimeouts,DispatcherProbeAttempts=dispatcherAttempts,DispatcherDeadlineMs=2000,
+                    InputPriorityProbes=inputProbes?.IsCompletedSuccessfully == true ? inputProbes.Result : null,
+                    RenderPriorityProbes=renderProbes?.IsCompletedSuccessfully == true ? renderProbes.Result : null,
+                    Scheduler=new { MaxLoopGapMs=schedulerMaxGapMs, MaxLoopGapAtMs=schedulerMaxGapAtMs,
+                        StartSignalObservedMs=startSignalObservedMs, PlayersReleasedMs=playersReleasedMs, FirstLoopMs=firstSchedulerLoopMs,
+                        FirstCommandMissAtMs=firstCommandMissAtMs, FirstChatMissAtMs=firstChatMissAtMs },
+                    StartupMs=startupMs,ShutdownMs=shutdownMs,ShutdownGraceful=Runtime.BenchShutdownGraceful,JavaExitCode=Runtime.BenchJavaExitCode,
+                    LocalIRCPath=localPath,RenderingFrameTimeMeasured=false,ConnectedPlayer=true,ChatSpikeRecovery=spike,
+                    WorkloadSource=spike?"Variable-rate synthetic local IRC parse, command queue/dispatcher, benchmark handler and acknowledged Minecraft console + live simulated players; no Twitch network":
+                        localPath?"Synthetic local IRC parse, real command queue/dispatcher, benchmark handler and acknowledged Minecraft console; no Twitch network":
+                        "Acknowledged Minecraft console commands + synthetic Twitch UI + connected simulated players",
+                    PlayerWorkloadSource="Real offline-authenticated loopback players; creative flight at altitude 320 on a 128-block square; stationary during four-phase idle/recovery. Console position probes verify server-observed movement. No combat, mining or rendering.",
+                    Error=error
+                });
+            }
+            catch { /* Missing evidence causes runner validation to fail. */ }
+            _ = Dispatcher.BeginInvoke(new Action(()=>Application.Current.Shutdown()),DispatcherPriority.Background);
+        }
+    }
+}

@@ -1,0 +1,7 @@
+*.exe
+*.tar.xz
+__pycache__/
+Results/
+source-cache/
+node_modules/
+player-runtime/

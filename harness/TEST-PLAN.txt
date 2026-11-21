@@ -1,0 +1,87 @@
+ULTRABENCH 1.0 — DEFAULT LIVE-PLAYER PERFORMANCE PLAN
+===================================================
+A. 72 synthetic 2-minute cases: 4 profiles x 2 window states x 3 loads x 3 repeats.
+B. 16 one-minute diagnostics: Normal / LowResource x 8 diagnostic workloads.
+C. 4 thirty-minute soaks: Normal / LowResource x 2 repeats.
+D. 7 application startup measurements, plus one untimed warmup.
+E. 288 two-minute Minecraft cases: 4 profiles x 4 heaps x 3 console/UI loads
+   x 3 repeats x player counts 1 and 2.
+F. 2 twenty-minute Minecraft four-phase cases: Normal, 4-GiB maximum heap,
+   repeated separately with one and two players.
+   0–4m: no generated console/UI input; connected players hover.
+   4–11m: 2 commands/s, 20 UI lines/s; connected players move.
+   11–17m: 8 commands/s, 100 UI lines/s; connected players move.
+   17–20m: no new console/UI input; connected players hover.
+G. 2 two-minute local IRC parser/queue/handler cases: one per player count.
+H. 6 two-minute spike/recovery cases: three repeats per player count.
+   Each repeat uses four cycles of 15s baseline, 5s spike, 10s recovery.
+
+TOTAL: 397 measured cases. Timed workloads total 912 minutes (15h12m), plus
+startup measures, world generation, boots, setup, reports and shutdown.
+Expected wall time on the tested PC: roughly 19-21 hours without failed-case
+retries. Post-measurement validation reuse is estimated to save 5-10 minutes;
+all 397 cases and 912 measured minutes remain unchanged.
+The player expansion adds 149 cases to the original 248-case suite.
+
+Every automated Minecraft case contains real protocol clients connected to
+127.0.0.1:25597. Default cases use separate one-player and two-player conditions.
+Creative flight follows a 128-block square around Y=320, about 4 blocks/s.
+The disposable server forces creative mode from login. Each client receives
+Resistance V before timing. On Minecraft 26.x the server must reject a one-point
+generic damage attempt against each client. Timed samples require full health,
+active protection and safe flight altitude for every client.
+This produces actual connected-player/chunk traffic without terrain randomness.
+No combat, mining, survival decisions, human rendering or Twitch network delay
+is simulated. Four-phase idle/recovery retain stationary connected players.
+
+Schema-4 command/JVM/OS/timing checks remain required. Schema 5 additionally
+requires correct bot identities, continuous client telemetry, acknowledged server
+presence/position probes, corroborated motion/chunk reception and clean exit.
+Probe commands are diagnostic overhead; original workload counts are unchanged.
+Results are grouped by player count/scenario and never pooled with console-only
+historical measurements. Existing evidence hashes, resume safeguards and private
+world isolation remain enforced. Use NEW results for the live-player revision.
+
+Preflight checks the bundled Windows x64 Node.js and player-module checksums
+and requires an exact Minecraft protocol match. The bundled prerelease
+simulator implements native 26.3 and uses the configured local 26.3 server.
+
+The early Normal_4GB_Low_rep1_P1 and Maximum_16GB_Heavy_rep1_P2 measurements
+are part of the 288-case matrix. ChatSpike_rep1_P2 checks the local IRC path
+early and counts toward the six spike/recovery cases. Resume independently
+verifies and reuses all three captures. Custom counts use the configured
+counts for these selections.
+The startup smoke test, offline checks and Test-PlayersLive.ps1 run outside
+the 397 default performance cases.
+
+Synthetic teardown waits for the monitor's final sample and the app audit.
+The original three-second grace period applies if the sample signal is missing.
+
+REVIEW: v2 clients request 32 chunks so the server profile controls the cap.
+Historical v1 clients requested 12 chunks; v1 and v2 comparisons remain separate.
+The reviewed validator cross-checks raw telemetry values, every client CPU/RAM
+sample, quiet idle/recovery phases and motion in both normal/peak phases.
+Controller reader failures invalidate results, including errors found at shutdown.
+
+SECOND REVIEW: spike slots are due at the START of each slot, including t=0;
+all 320 commands / 3240 chat lines must be released before t=120s. Resume
+checks exact CSV identity, rejects changed explicit sources, holds a full-suite
+progress lock and revalidates the early Minecraft case before lengthy workloads.
+
+THIRD REVIEW: report-only fixes do not alter workloads. PowerShell 5.1 trace
+arrays, duplicate captures/case rows and source/build grouping are checked.
+Synthetic setup publishes its immutable plan atomically before a result becomes
+visible. Formatting fixtures and build recovery checks are not measured cases.
+
+FOURTH REVIEW: floating-point CPU/I/O rates replace integer-rounded samples.
+New monitor summaries mark counter rate version 2; legacy sample precision is
+explicitly warned. Raw app counters must reproduce claimed rates, averages and
+coverage. Successful finite heartbeats, dispatcher start/end/interior coverage
+and cumulative JVM clock alignment are required. Targeted native calibration
+and short one/two-player checks remain separate from the 397 measured cases.
+
+COMPREHENSIVE AUDIT: comparator inputs cannot pool different application builds
+or process counter methods. JVM sample schema 2 detects lost diagnostic event
+writes even when normal sampling continues; checks include the post-window drain.
+Legacy JVM evidence retains a limitation warning. See the test results file for
+the full 20-minute two-player phase check and additional native diagnostics.

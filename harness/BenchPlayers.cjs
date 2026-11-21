@@ -1,0 +1,150 @@
+'use strict'
+// Real protocol clients. Only the private loopback server is reachable here.
+const fs = require('node:fs')
+const readline = require('node:readline')
+const { testedVersions } = require('mineflayer/lib/version')
+const minecraftData = require('minecraft-data')
+const directionX = [1, 0, -1, 0]
+const directionZ = [0, 1, 0, -1]
+
+function checkVersion (version) {
+  // Exact tested versions avoid silently substituting a different protocol.
+  if (!testedVersions.includes(version) || !/^(1\.(18|19|20|21)(\.|$)|26\.)/.test(version)) {
+    throw new Error(`Minecraft ${version} is not supported by this player simulator. Tested versions: ${testedVersions.filter(v => /^(1\.(18|19|20|21)(\.|$)|26\.)/.test(v)).join(', ')}. Use -BenchmarkVersion and -BenchmarkServerJar for a supported disposable server; your normal configuration is unchanged.`)
+  }
+  const data = minecraftData(version)
+  if (!data || data.version.minecraftVersion !== version || !Number.isInteger(data.version.version)) {
+    throw new Error(`Native protocol data for Minecraft ${version} is missing from the bundled simulator.`)
+  }
+  return { version, protocol: data.version.version, mineflayer: require('mineflayer/package.json').version, node: process.version }
+}
+
+function validateConfig (c) {
+  checkVersion(c.version)
+  if (c.host !== '127.0.0.1' || c.port !== 25597 || !Number.isInteger(c.count) || c.count < 1 || c.count > 8 ||
+      !/^[a-f0-9]{32}$/.test(c.nonce) || !Number.isInteger(c.seconds) || c.seconds < 1 || c.seconds > 1800 ||
+      typeof c.fourPhase !== 'boolean' || (c.fourPhase && c.seconds !== 1200)) throw new Error('Invalid private player plan')
+  return c
+}
+
+function activeAt (seconds, fourPhase) { return !fourPhase || (seconds >= 240 && seconds < 1020) }
+function directionAt (distance, index) {
+  const side = (Math.floor(distance / 128) + index) % 4
+  return [directionX[side], directionZ[side]]
+}
+
+function isProtected (bot) {
+  const resistance = bot.registry.effectsByName.Resistance.id
+  const effect = bot.entity.effects[resistance]
+  return bot.health === 20 && effect?.amplifier >= 4 &&
+    bot.entity.position.y >= 319 && bot.entity.position.y <= 321
+}
+
+async function run (config, createBot = require('mineflayer').createBot, input = process.stdin, output = process.stdout) {
+  const c = validateConfig(config)
+  const states = []
+  let stopping = false; let armed = false; let started = null; let finished = false; let startOffsetMs = 0
+  const elapsed = () => started === null ? 0 : Number(process.hrtime.bigint() - started) / 1e9 + startOffsetMs / 1000
+  const send = (type, data = {}) => output.write(JSON.stringify({ type, nonce: c.nonce, pid: process.pid, ...data }) + '\n')
+  function fail (error) {
+    if (stopping) return
+    send('error', { message: String(error?.stack || error) })
+    stop(1)
+  }
+  function stop (code = 0) {
+    if (stopping) return
+    stopping = true
+    process.exitCode = code
+    clearInterval(timer)
+    for (const s of states) s.bot.end('UltraBench finished')
+    input.pause()
+    setTimeout(() => process.exit(code), 150).unref()
+  }
+  const timer = setInterval(() => {
+    if (started === null || stopping) return
+    const t = elapsed()
+    if (t >= c.seconds) finished = true
+    if (states.some(s => !isProtected(s.bot))) {
+      fail(new Error('A simulated player lost its protection, full health, or safe flight altitude.'))
+      return
+    }
+    send('sample', { elapsedMs: t * 1000, finished, players: states.map(s => ({
+      name: s.name, x: s.bot.entity.position.x, y: s.bot.entity.position.y, z: s.bot.entity.position.z,
+      moves: s.moves, distance: s.distance, chunks: s.chunks, health: s.bot.health, protected: true
+    })) })
+  }, 1000)
+  // A missing controller never leaves a bot or an unbounded benchmark behind.
+  input.on('end', () => stop(1))
+  input.on('error', fail)
+  output.on('error', () => stop(1))
+  process.on('uncaughtException', fail)
+  process.on('unhandledRejection', fail)
+  const watchdog = setTimeout(() => fail(new Error('Player controller watchdog expired')), (c.seconds + 360) * 1000)
+  watchdog.unref()
+  for (let i = 0; i < c.count; i++) {
+    const name = `TCB_Player${String(i + 1).padStart(2, '0')}`
+    const bot = createBot({ host: c.host, port: c.port, username: name, auth: 'offline', version: c.version,
+      // Mineflayer's string "far" is only 12 chunks. Request the highest
+      // benchmark distance; Minecraft then applies each server profile's cap.
+      viewDistance: 32, logErrors: false, hideErrors: true, respawn: false, checkTimeoutInterval: 30000 })
+    const s = { bot, name, moves: 0, distance: 0, chunks: 0, spawned: false, index: i }
+    states.push(s)
+    bot.on('error', fail)
+    bot.on('kicked', reason => fail(new Error(`${name} kicked: ${JSON.stringify(reason)}`)))
+    bot.on('end', reason => fail(new Error(`${name} disconnected: ${reason}`)))
+    bot.on('death', () => fail(new Error(`${name} died`)))
+    bot.on('health', () => {
+      if (armed && bot.health !== 20) fail(new Error(`${name} took damage`))
+    })
+    bot.on('chunkColumnLoad', () => { s.chunks++ })
+    bot.once('spawn', () => {
+      bot.creative.startFlying()
+      bot.entity.velocity = bot.entity.velocity.scaled(0)
+      s.spawned = true
+      if (states.length === c.count && states.every(p => p.spawned)) send('ready', { version: bot.version, count: c.count, viewDistance: bot.settings.viewDistance })
+    })
+    // Each small flight step is transmitted by Mineflayer's normal movement
+    // plugin. No server teleport or console command generates timed movement.
+    async function travel () {
+      while (!stopping) {
+        const t = elapsed()
+        if (!armed || started === null || finished || t >= c.seconds || !activeAt(t, c.fourPhase)) {
+          await new Promise(resolve => setTimeout(resolve, 25)); continue
+        }
+        const [dx, dz] = directionAt(s.distance, s.index)
+        const destination = bot.entity.position.offset(dx * 0.2, 0, dz * 0.2)
+        await bot.creative.flyTo(destination)
+        s.moves++; s.distance += 0.2
+      }
+    }
+    bot.once('spawn', () => { travel().catch(fail) })
+  }
+  const lines = readline.createInterface({ input })
+  lines.on('line', line => {
+    try {
+      const command = JSON.parse(line)
+      if (command.type === 'stop') { stop(); lines.close(); return }
+      if (command.type === 'arm' && !armed) {
+        if (!states.every(s => s.spawned && isProtected(s.bot))) {
+          throw new Error('Simulated players must be at full health with Resistance V at the safe flight altitude.')
+        }
+        for (const s of states) s.bot.creative.startFlying()
+        armed = true
+        send('armed', { count: c.count, protectedCount: c.count })
+      } else if (command.type === 'start' && armed && started === null && Number.isFinite(command.elapsedMs) && command.elapsedMs >= 0 && command.elapsedMs < c.seconds * 1000) {
+        startOffsetMs = command.elapsedMs
+        started = process.hrtime.bigint()
+        send('started')
+      } else throw new Error('Unexpected player controller command or unverified teleport')
+    } catch (error) { fail(error) }
+  })
+}
+
+if (require.main === module) {
+  try {
+    if (process.argv[2] === '--check' && process.argv.length === 4) console.log(JSON.stringify(checkVersion(process.argv[3])))
+    else if (process.argv[2] === '--run' && process.argv.length === 4) run(JSON.parse(fs.readFileSync(process.argv[3], 'utf8'))).catch(error => { console.error(error); process.exit(1) })
+    else throw new Error('Usage: node BenchPlayers.cjs --check VERSION | --run PRIVATE_PLAN.json')
+  } catch (error) { console.error(error.message); process.exitCode = 1 }
+}
+module.exports = { checkVersion, validateConfig, activeAt, directionAt, run }

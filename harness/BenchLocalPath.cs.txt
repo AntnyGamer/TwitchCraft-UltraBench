@@ -1,0 +1,101 @@
+﻿// Automated local IRC path performance measurement, included in the default 241-case suite.
+using System;
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace TwitchCraft_V1;
+
+public sealed partial class ChatCommandRegistry
+{
+    internal void BenchRegister(ChatCommandHandler handler) => _handlers.Add("ultrabench", handler);
+}
+
+public sealed partial class MainHandler
+{
+    private readonly ConcurrentDictionary<string, BenchOperation> _benchPath = new();
+
+    internal async Task<object> BenchRegisteredCommandSmokeAsync(CancellationToken ct)
+    {
+        const string viewer = "benchviewer";
+        const int startingBalance = 100;
+        var console = _benchConsole ?? throw new InvalidOperationException("Missing benchmark console.");
+        if ((await console.ExecuteAsync("time set day", "Setup", 0, ct)).Status != "Executed")
+            throw new InvalidDataException("Could not set daytime before the registered command smoke test.");
+
+        // A single offline IRC frame uses the production parser, queue,
+        // dispatcher, registered !night handler, token store and server transport.
+        int expectedCost = Commands.ScaleCost(15, 1);
+        Tokens.Award(viewer, startingBalance);
+        var message = new IRCMessage();
+        var timer = Stopwatch.StartNew();
+        if (!message.TryParse(":benchviewer!benchviewer@localhost PRIVMSG #ultrabench :!night") ||
+            message.Command != "PRIVMSG" ||
+            !ParsedCommand.TryMatchPrefix(message.Trailing, CommandPrefix, SecondaryCommandPrefix, out string prefix))
+            throw new InvalidDataException("Could not parse the simulated IRC command.");
+        var dispatched = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!QueueCommand(async token =>
+        {
+            try { await DispatchAsync(message.Trailing, prefix, message.SenderLogin, false, token).ConfigureAwait(false); }
+            finally { dispatched.TrySetResult(); }
+        }, message.Trailing, ct))
+            throw new InvalidDataException("The production command queue rejected the smoke command.");
+
+        await dispatched.Task.WaitAsync(TimeSpan.FromSeconds(6), ct).ConfigureAwait(false);
+        double dispatchCompletedMs = timer.Elapsed.TotalMilliseconds;
+        // Java 26.1 moved daytime queries to the repeating minecraft:day timeline.
+        string query = _minecraftVersionInfo?.DataPackFormatMajor >= 101 ? "time query minecraft:day" : "time query daytime";
+        var daytime = await console.ExecuteAsync(query, "Setup", 0, ct, true).ConfigureAwait(false);
+        double serverVerifiedMs = timer.Elapsed.TotalMilliseconds;
+        int balance = Tokens.GetBalance(viewer);
+        if (daytime.Status != "Executed" || daytime.Result is not (>= 13000 and < 14000) ||
+            balance != startingBalance - expectedCost)
+            throw new InvalidDataException($"Registered command verification failed: {query} returned {daytime.Status} ({daytime.Result}), balance {balance}, expected {startingBalance - expectedCost}.");
+        if ((await console.ExecuteAsync("time set day", "Setup", 0, ct)).Status != "Executed")
+            throw new InvalidDataException("Could not restore daytime after the registered command smoke test.");
+
+        return new { Verified = true, Command = "!night", DispatchCompletedMs = dispatchCompletedMs,
+            ServerVerifiedMs = serverVerifiedMs, DaytimeTicks = daytime.Result, TokensCharged = startingBalance - balance };
+    }
+    internal void BenchEnableLocalPath()
+    {
+        _commandRegistry.BenchRegister(async (args,sender,ct) => {
+            if (args.Length!=1 || !_benchPath.TryGetValue(args[0],out var op)) return;
+            await _benchConsole!.ExecuteAsync("time set day","LocalIRC",op.ScheduledMs/1000,ct,operation:op).ConfigureAwait(false);
+            if (op.Status=="Executed") Commands.MarkCommandSuccess();
+            _benchPath.TryRemove(op.ID,out _);
+        });
+    }
+    internal void BenchDispatchObserved(string payload)
+    {
+        if (!payload.StartsWith("!ultrabench ",StringComparison.Ordinal)) return;
+        string id=payload.Substring("!ultrabench ".Length);
+        if (_benchPath.TryGetValue(id,out var op)) op.DispatchedMs=_benchConsole!.Clock.Elapsed.TotalMilliseconds;
+    }
+    internal async Task<BenchOperation> BenchLocalIRCAsync(double due, CancellationToken ct)
+    {
+        var console=_benchConsole ?? throw new InvalidOperationException("Missing benchmark console.");
+        var op=console.Create("LocalIRC",due);
+        _benchPath[op.ID]=op;
+        // Inject at the line-receive boundary. No socket/Twitch network latency.
+        var message=new IRCMessage();
+        string frame="@mod=1;id="+op.ID+" :bench!bench@localhost PRIVMSG #ultrabench :!ultrabench "+op.ID;
+        op.ReceivedMs=console.Clock.Elapsed.TotalMilliseconds;
+        if (!message.TryParse(frame) || message.Command!="PRIVMSG" ||
+            !ParsedCommand.TryMatchPrefix(message.Trailing,"!","!",out string prefix))
+            throw new InvalidOperationException("Synthetic IRC parse/acceptance failed.");
+        op.ParsedMs=console.Clock.Elapsed.TotalMilliseconds;
+        op.QueuedMs=console.Clock.Elapsed.TotalMilliseconds;
+        if (!QueueCommand(token => DispatchAsync(message.Trailing,prefix,message.SenderLogin,true,token),message.Trailing,ct))
+        { op.Status="Rejected"; console.Operations.Enqueue(op); _benchPath.TryRemove(op.ID,out _); return op; }
+        try { await op.Finished.Task.WaitAsync(TimeSpan.FromSeconds(6),ct).ConfigureAwait(false); }
+        catch (OperationCanceledException) { op.Status="TimedOut"; }
+        catch (TimeoutException) { op.Status="TimedOut"; }
+        // A policy rejection never invokes the handler: retain that missing stage.
+        if (!op.SubmittedMs.HasValue) { op.Status="Rejected"; console.Operations.Enqueue(op); }
+        _benchPath.TryRemove(op.ID,out _);
+        return op;
+    }
+}

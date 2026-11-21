@@ -1,0 +1,270 @@
+// Compiled ONLY into the isolated source copy. No live network, RCON, or real viewer traffic.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Threading;
+using System.Windows.Media;
+using TwitchCraft_V1.Setup;
+
+namespace TwitchCraft_V1;
+
+internal sealed class BenchDiagnosticResult
+{
+    public long Operations { get; set; }
+    public int SeededViewerAccounts { get; set; }
+    public long WpfRenderingCallbacks { get; set; }
+    public double OperationsPerSecond { get; set; }
+    public double MeanMicroseconds { get; set; }
+    public double? P95BatchMicroseconds { get; set; }
+    public double? P99BatchMicroseconds { get; set; }
+    public long TimedBatchCount { get; set; }
+    public int SampledBatchCount { get; set; }
+    public int Failures { get; set; }
+    public long? QueueAccepted { get; set; }
+    public long? QueueRejected { get; set; }
+    public long? QueueCompleted { get; set; }
+    public double? QueueDrainMilliseconds { get; set; }
+}
+
+public partial class TwitchCraft
+{
+    private int _benchLargeTokensSeeded;
+
+    private void BenchPreseedLargeTokens()
+    {
+        // Complete all database population before signaling the monitor's start.
+        // Otherwise long setup would contaminate the reported performance window.
+        var store = new TokenService(Path.Combine(ConfigurationStore.WorkingDirectory, "benchmark_token_micro.db"), () => 0);
+        try
+        {
+            for (int i = 0; i < 5000; i++)
+                if (store.Award("bench_large_" + i.ToString("D5"), 100) != 100)
+                    throw new InvalidDataException("Could not populate large token benchmark viewer database.");
+            _benchLargeTokensSeeded = 5000;
+        }
+        finally { store.Close(); }
+    }
+
+    // Microbenchmarks call real TwitchCraft APIs. Queue work is a stub, not Minecraft execution.
+    // Elapsed time includes scheduling/SQLite overhead; short-run results should be repeated.
+    private async Task<BenchDiagnosticResult> RunBenchDiagnosticAsync(string test, int seconds, Stopwatch watch)
+    {
+        var result = new BenchDiagnosticResult();
+        const int MaxSampledBatches = 8192;
+        var batchTimes = new List<double>(MaxSampledBatches);
+        // Uniform bounded reservoir over the ENTIRE measured interval, not
+        // only the first 8192 batches. A fixed seed makes selection repeatable.
+        var batchRng = new Random(20261027);
+        long timedBatches = 0;
+        long operations = 0, countedTicks = 0;
+        int failures = 0;
+        long queueAccepted = 0, queueRejected = 0, queueCompleted = 0;
+        double? queueDrain = null;
+        // Fixed workloads per mode: no network calls, destructive world commands, or external DB writes.
+        TokenService? tokens = test is "Tokens" or "LargeTokens"
+            ? new TokenService(Path.Combine(ConfigurationStore.WorkingDirectory, "benchmark_token_micro.db"), () => 0)
+            : null;
+        if (test == "LargeTokens")
+        {
+            result.SeededViewerAccounts = _benchLargeTokensSeeded;
+            if (_benchLargeTokensSeeded != 5000) throw new InvalidDataException("Large token database was not preseeded before measurement.");
+        }
+        try
+        {
+            if (test == "Rendering")
+            {
+                // These are real WPF CompositionTarget callback intervals,
+                // NOT GPU-presented frame durations or a measured game FPS.
+                var frames = new List<double>(8192);
+                long previous = 0;
+                EventHandler callback = (_, _) =>
+                {
+                    long now = Stopwatch.GetTimestamp();
+                    if (previous != 0 && frames.Count < 8192)
+                        frames.Add((now - previous) * 1_000_000.0 / Stopwatch.Frequency);
+                    previous = now;
+                };
+                await Dispatcher.InvokeAsync(() => CompositionTarget.Rendering += callback);
+                try
+                {
+                    await Task.Run(async () =>
+                    {
+                        int line = 0;
+                        while (watch.Elapsed.TotalSeconds < seconds)
+                        {
+                            for (int i = 0; i < 8; i++)
+                                Main.AddChatLogLine("[BENCH RENDERING] viewer_" + (line % 500) + " entry " + line++);
+                            await Task.Delay(40).ConfigureAwait(false);
+                        }
+                    }).ConfigureAwait(false);
+                }
+                finally { await Dispatcher.InvokeAsync(() => CompositionTarget.Rendering -= callback); }
+                watch.Stop();
+                operations = frames.Count;
+                timedBatches = frames.Count;
+                countedTicks = (long)(frames.Sum() * Stopwatch.Frequency / 1_000_000.0);
+                batchTimes.AddRange(frames);
+                result.WpfRenderingCallbacks = frames.Count;
+                if (frames.Count < 30) failures++;
+            }
+            else await Task.Run(async () =>
+            {
+                var irc = new IRCMessage();
+                string validFrame = "@mod=1;bits=10;id=bench :Viewer!viewer@host PRIVMSG #example :!heal Player";
+                int counter = 0;
+                int queueSubmitted = 0;
+                while (watch.Elapsed.TotalSeconds < seconds)
+                {
+                    long begin = Stopwatch.GetTimestamp();
+                    int batchOps = 0;
+                    if (test == "Protocol")
+                    {
+                        for (int i = 0; i < 128; i++)
+                        {
+                            bool good = irc.TryParse(validFrame);
+                            var command = ParsedCommand.Parse(irc.Trailing);
+                            if (!good || irc.Command != "PRIVMSG" || irc.SenderLogin != "viewer" ||
+                                command.Name != "heal" || command.ArgumentArray.Length != 1) failures++;
+                            // Exercise invalid/malformed lines and command prefixes separately.
+                            if (irc.TryParse("") || ParsedCommand.Parse("hello world").Name.Length != 0) failures++;
+                            batchOps += 4;
+                        }
+                    }
+                    else if (test is "Tokens" or "LargeTokens")
+                    {
+                        for (int i = 0; i < 32; i++)
+                        {
+                            bool large = test == "LargeTokens";
+                            string user = large
+                                ? "bench_large_" + ((counter++ % 5000)).ToString("D5")
+                                : "bench_user_" + ((counter++ & 63)).ToString("D2");
+                            int baseline = large ? 100 : 0;
+                            // Award returns the applied delta, not the resulting
+                            // balance. Execute all three counted calls even if
+                            // one fails; short-circuiting inflated timed ops/s.
+                            int awarded = tokens!.Award(user, 1);
+                            bool spent = tokens.TrySpend(user, 1);
+                            int balance = tokens.GetBalance(user);
+                            if (awarded != 1 || !spent || balance != baseline) failures++;
+                            batchOps += 3;
+                        }
+                    }
+                    else if (test == "Dispatcher")
+                    {
+                        for (int i = 0; i < 16; i++)
+                        {
+                            // Real WPF dispatch and log queue, with completion acknowledged by UI thread.
+                            int id = counter++;
+                            await Dispatcher.InvokeAsync(() => Main.AddChatLogLine("[BENCH] dispatcher " + id), DispatcherPriority.Normal);
+                            batchOps++;
+                        }
+                    }
+                    else if (test == "Queue")
+                    {
+                        // Controlled, deliberately overloaded queue; 2-ms work items simulate waiting.
+                        // Rejections are EXPECTED and counted, not classified as silent loss.
+                        int target = (int)Math.Min(int.MaxValue, Math.Floor(watch.Elapsed.TotalSeconds * 1500.0));
+                        int remaining = Math.Min(1000, Math.Max(0, target - queueSubmitted));
+                        for (int i = 0; i < remaining; i++)
+                        {
+                            bool admitted = Runtime.QueueCommand(async cancellationToken =>
+                            {
+                                await Task.Delay(2, cancellationToken).ConfigureAwait(false);
+                                Interlocked.Increment(ref queueCompleted);
+                            }, "diagnostic queue", CancellationToken.None);
+                            if (admitted) queueAccepted++;
+                            else queueRejected++;
+                            batchOps++;
+                            queueSubmitted++;
+                        }
+                        if (remaining == 0) await Task.Delay(5).ConfigureAwait(false);
+                    }
+                    else throw new InvalidOperationException("Unexpected diagnostic workload: " + test);
+                    long delta = Stopwatch.GetTimestamp() - begin;
+                    // A zero-operation queue poll is not an operation and
+                    // must not inflate the reported per-operation latency.
+                    if (batchOps > 0)
+                    {
+                        countedTicks += delta;
+                        operations += batchOps;
+                        timedBatches++;
+                        double batchMeanMicroseconds = delta * 1_000_000.0 / Stopwatch.Frequency / batchOps;
+                        if (batchTimes.Count < MaxSampledBatches)
+                            batchTimes.Add(batchMeanMicroseconds);
+                        else
+                        {
+                            long replacement = batchRng.NextInt64(timedBatches);
+                            if (replacement < MaxSampledBatches)
+                                batchTimes[(int)replacement] = batchMeanMicroseconds;
+                        }
+                    }
+                    // Yield periodically, without intentionally throttling normal microbench throughput.
+                    if (test == "Queue") await Task.Delay(5).ConfigureAwait(false);
+                    else if (test != "Queue" && (++counter & 127) == 0) await Task.Yield();
+                }
+            }).ConfigureAwait(false);
+            // Drain is explicitly OUTSIDE the timed workload, to preserve requested timing.
+            watch.Stop();
+            if (test is "Tokens" or "LargeTokens")
+            {
+                // A zero-balance lookup cannot establish persistence: missing rows
+                // can also return zero. Write a unique, nonzero sentinel AFTER the
+                // timed workload and verify it survives closing and reopening SQLite.
+                const string sentinelUser = "bench_persistence_witness";
+                const int sentinelBalance = 37;
+                if (tokens!.Award(sentinelUser, sentinelBalance) != sentinelBalance ||
+                    tokens.GetBalance(sentinelUser) != sentinelBalance) failures++;
+                // This verification is out of band: it cannot inflate timed ops/s.
+                tokens.Close();
+                var reopened = new TokenService(
+                    Path.Combine(ConfigurationStore.WorkingDirectory, "benchmark_token_micro.db"), () => 0);
+                try
+                {
+                    if (reopened.GetBalance(sentinelUser) != sentinelBalance) failures++;
+                    if (test == "LargeTokens")
+                    {
+                        for (int i = 0; i < 5000; i++)
+                            if (reopened.GetBalance("bench_large_" + i.ToString("D5")) != 100) failures++;
+                    }
+                    else for (int i = 0; i < 64; i++)
+                        if (reopened.GetBalance("bench_user_" + i.ToString("D2")) != 0) failures++;
+                }
+                finally { reopened.Close(); }
+            }
+            if (test == "Queue")
+            {
+                var drain = Stopwatch.StartNew();
+                while (Interlocked.Read(ref queueCompleted) < queueAccepted && drain.Elapsed.TotalSeconds < 10)
+                    await Task.Delay(25).ConfigureAwait(false);
+                drain.Stop();
+                queueDrain = drain.Elapsed.TotalMilliseconds;
+                if (Interlocked.Read(ref queueCompleted) != queueAccepted) failures++;
+            }
+        }
+        finally
+        {
+            tokens?.Close();
+        }
+        batchTimes.Sort();
+        result.Operations = operations;
+        result.OperationsPerSecond = operations / Math.Max(0.000001, watch.Elapsed.TotalSeconds);
+        result.MeanMicroseconds = operations > 0 ? countedTicks * 1_000_000.0 / Stopwatch.Frequency / operations : 0;
+        result.P95BatchMicroseconds = batchTimes.Count > 0 ? batchTimes[(int)Math.Ceiling(batchTimes.Count * 0.95) - 1] : null;
+        result.P99BatchMicroseconds = batchTimes.Count > 0 ? batchTimes[(int)Math.Ceiling(batchTimes.Count * 0.99) - 1] : null;
+        result.TimedBatchCount = timedBatches;
+        result.SampledBatchCount = batchTimes.Count;
+        result.Failures = failures;
+        if (test == "Queue")
+        {
+            result.QueueAccepted = queueAccepted;
+            result.QueueRejected = queueRejected;
+            result.QueueCompleted = Interlocked.Read(ref queueCompleted);
+            result.QueueDrainMilliseconds = queueDrain;
+        }
+        return result;
+    }
+}

@@ -1,0 +1,301 @@
+WINDOWS EXECUTABLE EDITION
+The EXE installs its benchmark files under LocalAppData without administrator
+access. Choose preflight, full benchmark, file verification or results from
+its console menu. For a shell, run the EXE with --help. This package keeps all
+supported Java Edition data. It finds the SDK, Java, and prepared Minecraft
+server files on the PC where you launch it.
+
+TWITCHCRAFT ULTRABENCH 1.0 — LIVE PLAYER SIMULATION
+================================================
+REVIEWED-16
+
+- Windows x64 is required for the WPF application, Windows measurements and
+  bundled player runtime. On a compatible PC, choose the TwitchCraft source
+  ZIP or an extracted folder after selecting a run option. A ZIP is imported
+  once per SHA-256, with source files only. Choosing a different source starts
+  a separate run.
+- UltraBench searches saved TwitchCraft settings, the default MCServer
+  folder, the EXE's directory and common server folders. It verifies the
+  JAR's Minecraft version, the existing EULA and the matching x64 Java.
+  Java search includes JAVA_HOME, PATH and common JDK installation folders.
+  If something is missing, follow the setup instructions it displays.
+  From a terminal use -Source with a ZIP or folder. To supply Minecraft
+  in a custom location, pass -BenchmarkServerDirectory with the folder that
+  contains the server JAR and accepted eula.txt. Java is still auto-detected.
+- The version probe reads the same pinned version list and protocol data
+  without loading the full bot runtime before the server starts.
+
+- During an automated case, press Q to pause after the current case finishes
+  and saves its checkpoint. Run the same benchmark again to resume.
+- Open results selects the latest saved run across installed EXE revisions.
+
+- The automated runners reserve a machine-wide lock so two launches from
+  different folders cannot measure at the same time.
+- Progress and matrix indexes are published atomically. Resume also protects
+  an isolated app build that another stage already used.
+- This revision uses a separate results cache. Earlier versions' results
+  remain available through the corresponding executable.
+
+- The ZIP includes Node.js for Windows x64 and the complete, pinned player
+  simulator. Minecraft 26.3 uses native protocol 777 on the disposable server.
+- The repaired TwitchCraft checkout batches visible log updates at 50 ms
+  intervals. The WPF probe still uses background priority and a two-second
+  deadline. The same two-player heavy preflight delivered 12,000 chat lines
+  and 960 commands in 120 seconds with zero of 119 dispatcher timeouts.
+- Players join in forced creative mode and receive Resistance V. Before timing
+  starts, the local 26.3 server must reject a one-point damage attempt on each
+  player. Protection, full health and flight altitude are checked throughout.
+- Offline verification indexes player positions and acknowledgments, sorts
+  percentiles numerically and avoids redundant PowerShell conversions. It
+  continues to read and check the full evidence for each capture.
+- The Minecraft plan is published atomically so an interruption while creating
+  the plan leaves the output directory ready for a subsequent attempt.
+- Synthetic cases close once the monitor has taken its final sample and the
+  app has written its audit. The old three-second wait is available as a
+  fallback. This removes up to 4 minutes 36 seconds of fixed wait across the
+  92 synthetic cases. Report aggregation runs after sampling ends.
+
+- START-EVERYTHING.cmd -PreflightOnly checks that TwitchCraft launches and
+  closes, then runs Normal / 4 GiB / Low, Maximum / 16 GiB / Heavy, and the
+  local IRC chat spike with live players. All three Minecraft runs count
+  toward the full matrix and are reused on resume. Heavy and chat spike use
+  the highest selected player count.
+- Continue with the same source and server arguments, omitting -PreflightOnly.
+  Use -New only when you intend to start a separate run.
+- Completion requires exact coverage and verified final evidence for every
+  planned case. ALL-RESULTS-SUMMARY.md shows verified coverage.
+  PERFORMANCE-REPORT.md lists missing or rejected Minecraft case keys.
+- Reports recalculate app RAM and WM_NULL timings from raw samples and show
+  player chunk deltas between observed samples within each measured phase.
+- Setup failures stop early. A repeated failure to become ready pauses the
+  run. Workload failures retain diagnostics on attempted and completed work.
+- The report lists verified cases with dispatcher deadline misses up front.
+  Background probes retain their previous cadence. Input and Render probes
+  track WPF queue service at those priorities. They are proxies for UI work.
+  Completed-only latency distributions exclude misses, which are reported with
+  counts, rates, and the first and last missed enqueue timestamps.
+
+FOCUSED LOG EXPERIMENTS
+----------------------
+Use --full -LogTrial <name> to select only that experiment, for example:
+  .\TwitchCraft-UltraBench.exe --full -LogTrial Targeted -Source 'C:\path\to\TwitchCraft'
+
+  Targeted           Six Maximum/Heavy cases with 4 GiB, one or two players.
+  AllAffected        All 24 Maximum/Heavy cases; reuses verified Targeted cases.
+  Retention          Matched 250 and 5,000 retained Twitch log entry cases.
+  Scheduling         Repeat the Normal/4 GiB/Low, two-player scheduling case.
+  RegisteredCommand  Simulated IRC !night using the registered handler.
+  BuildOnly          Compile the instrumented copy without running measurements.
+
+The app is compiled from the selected TwitchCraft source, so choose a checkout
+containing the app's log update fix to measure that build. Results are separate
+from the full matrix. Use -LogResultsFolder with an absolute path for a new
+build or to resume a named experiment. Omit -LogTrial for the standard suite.
+
+Use fresh Reviewed-11 results. Earlier results keep their original runtime
+fingerprint and are reported under their original player scenario.
+
+START-EVERYTHING.cmd now tests BOTH ONE AND TWO connected simulated players.
+The default is 397 measured performance cases, including 298 real Minecraft
+cases. The toolkit version remains 1.0. Start NEW results for this revision;
+older console-only results cannot satisfy the live-player evidence checks.
+
+WHAT THE PLAYERS DO
+-------------------
+Real Mineflayer clients join the disposable Java server over 127.0.0.1:25597
+with offline benchmark names TCB_Player01 / TCB_Player02. Each player receives
+real world/chunk/entity packets, sends movement and keepalives, and follows a
+repeating 128-block square in creative flight, about 4 blocks/second at Y=320.
+Players start 64 blocks apart and travel in different initial directions.
+All clients must remain at full health. Injury, death or loss of protection
+invalidates the case immediately. The automated kill command targets only
+tagged benchmark zombies. The server is private to localhost.
+This avoids terrain/pathfinding randomness while producing connected-player
+and chunk-streaming load. It is a controlled flight workload, not survival
+gameplay, mining, combat, client graphics/FPS, or a live Twitch connection.
+
+In the 20-minute four-phase cases, players remain connected throughout, hover
+during idle/recovery, and move during normal/peak. These phases are idle with
+CONNECTED players, not an empty-server baseline. Existing console/chat rates
+and measurement durations are retained. Joining, teleport setup and world
+warmup occur before timing; console teleporting does not generate timed movement.
+
+DEFAULT PERFORMANCE PLAN
+------------------------
+72 synthetic 2-minute tests + 16 diagnostic 1-minute tests
++ 4 thirty-minute soaks + 7 startup measurements = 99 app-side cases.
+144 heap/profile/load/repetition combinations x player counts 1 and 2 = 288.
+1 twenty-minute four-phase sequence x 1 and 2 players = 2.
+1 two-minute local IRC pipeline case x 1 and 2 players = 2.
+3 two-minute chat spike/recovery repeats x 1 and 2 players = 6.
+TOTAL: 397 measured cases; 912 timed minutes (15h12m), PLUS startup measures,
+server boots, generation, joining, warmup, reporting and shutdown.
+Offline correctness assertions are not performance cases.
+
+RUNTIME ESTIMATE / SAFE SPEEDUP
+Budget approximately 19-21 hours on the tested 16-thread / 63-GiB Windows host,
+assuming successful cases. The timed workloads alone require 15h12m. Recorded
+Minecraft runs added about 38-44 seconds per case outside the timed window;
+298 server cases therefore add roughly 3h20m, before other setup/report costs.
+Initial downloads, slower storage, memory pressure and retries can add time.
+This is an estimate from targeted runs; the full 397-case suite was not timed.
+
+Stage reports and the final combined report can reuse validity checks from the
+current invocation after all raw/indexed evidence hashes and validator/runtime
+fingerprints are checked again. Resumed cases and standalone reports receive a
+fresh validation. The cache keeps only aggregate results in memory. Cases,
+repetitions, measurement windows and sampling rates are retained. One short
+startup smoke check runs before the benchmark, outside the measured plan.
+The optimized offline verification was 12.2% faster for Normal / 4 GiB / Low /
+one player and 16.4% faster for Maximum / 16 GiB / Heavy / two players in a
+seven-repeat comparison of the same raw captures. The validation outputs
+matched exactly. The 19–21 hour full-suite estimate remains appropriate.
+Use a new results run for this changed harness; keep the old toolkit with any
+existing run that must resume under its original fingerprint.
+
+Profiles (requested view/simulation chunks): Minimum 2/2, LowResource 12/10,
+Normal 12/10, Maximum 32/32. Java maximum heap: 2/4/8/16 GiB, initial heap 2 GiB.
+Bots explicitly request 32 view chunks so the server profile supplies the cap;
+the library string "far" would otherwise cap clients at only 12. The corrected
+CreativeFlightSquare128-v4 scenario identifies the protected bundled simulator, and
+reports group it by the exact Minecraft version.
+Minecraft may clamp requested distances. Three repetitions remain in the default
+heap matrix. Large heaps/profiles and two clients require substantial host RAM.
+
+QUICK START
+-----------
+1. Extract the entire ZIP to a writable Windows folder.
+2. Use Windows x64, the .NET 10 SDK and a Java runtime for the selected server.
+   The included Windows x64 Node.js and player modules need no installation.
+3. Configure TwitchCraft normally and accept Minecraft's EULA yourself.
+4. Run CHECK-TOOL.cmd for PowerShell syntax and package-integrity checks.
+5. Close your normal TwitchCraft window and free local ports 25597 / 25598.
+6. Double-click START-PREFLIGHT.cmd for the startup and three live server checks.
+   Open START-EVERYTHING.cmd to continue with the full planned run.
+   The .NET build may still need normal NuGet package restore.
+
+The launcher builds an isolated copy from the local TwitchCraft source. The
+dispatcher repair lives in the TwitchCraft checkout's Frames/Main.xaml.cs.
+Using another source revision measures that revision's dispatcher behavior.
+
+MINECRAFT VERSION COMPATIBILITY
+-------------------------------
+The bundle uses pinned Mineflayer compatibility changes for native 26.3.
+Preflight checks that the simulator has the exact configured protocol.
+The upstream commit pins and official Node.js hash are listed in
+PLAYER-RUNTIME-SOURCES.json. Use a matching local server JAR and accepted EULA.
+
+To benchmark a supported server without changing your normal saved config:
+
+  .\START-EVERYTHING.cmd -PreflightOnly -Source 'C:\src\TwitchCraft' -BenchmarkVersion '26.1' -BenchmarkServerJar 'C:\MC\server-26.1.jar'
+
+Provide your own official matching server JAR. To select a JDK directly, add
+-BenchmarkJavaExe 'C:\Program Files\Java\jdk-25.0.2\bin\java.exe' and adjust the path.
+The launcher resolves an Oracle Java launcher to its installed JDK.
+The benchmark uses the existing accepted EULA. For a short
+integration check of BOTH default counts, run:
+
+  .\Test-PlayersLive.ps1 -BenchmarkVersion '26.1' -BenchmarkServerJar 'C:\MC\server-26.1.jar'
+
+This builds an isolated instrumented app, then measures one minute with one
+player and one minute with two players. It does not run/complete the 397-case
+suite. Supply -Source if the normal Downloads source discovery does not apply.
+
+CUSTOM PLAYER COUNTS / RESUME
+-----------------------------
+PowerShell: .\Run-Everything.ps1 -Unattended -New -PlayerCounts @(1,2)
+Use -PlayerCounts @(1) for a single-count investigation; counts 1..8 are allowed.
+Default counts 1 and 2 are separate cases, not a mid-case player-count change.
+Initial synthetic folders are published only after their immutable plan is written.
+A killed initializer can leave a .initializing sibling, which is not a result run.
+Already broken folders from older packages remain preserved; use new results.
+Resume keeps the saved counts/server override. Changed settings or source paths
+require -New. An explicit invalid source path fails without choosing another
+checkout. A full-suite lock prevents simultaneous launches from sharing progress.
+All three early Minecraft cases are revalidated before long workloads on resume.
+Matrix identities end in _P1 / _P2; an individual retry can use e.g.
+  .\Run-AutoHeap.ps1 -SyntheticFolder 'Results\everything_EXAMPLE\synthetic' -OutputFolder 'Results\everything_EXAMPLE\autoheap' -Minutes 2 -Repeats 3 -OnlyCase 'Normal_4GB_Low_rep1_P2'
+Pass the original server override if one was used. The entire saved matrix is
+preserved, including untouched cases from the other player count.
+
+EVIDENCE AND REPORTS
+--------------------
+Schema 5 adds player-plan.json, player-process.json, player-events.jsonl,
+player-samples.json, player-summary.json and player-stderr.txt to hashed evidence.
+Server-acknowledged presence and NBT position reads independently verify that
+each client stays connected and actually traverses the world. Missing players,
+gaps, version/count mismatches, failed cleanup or absent motion invalidate a case.
+Raw and recorded telemetry values must match. Missing/non-finite CPU and memory
+readings fail validation. Four-phase idle/recovery must stay still, while normal
+and peak must each contain server-confirmed movement. Start commands carry the
+monitor elapsed time so bots keep the measured phase/deadline clock.
+The startup deadline is ten minutes to cover server boot, player joins and setup.
+Three additional diagnostic console probes per player per second are requested.
+The probes are separate from original scheduled workload commands and their
+latency distributions. Their server cost is part of the measured scenario.
+
+PERFORMANCE-REPORT.md includes player count, server-observed distance, received
+chunk deliveries and the Node client process's own CPU/resident-memory cost.
+Node cost is not folded into TwitchCraft/JVM process counters, but it competes
+for the same host resources. Results are separated by player count/scenario, source run/build and hardware
+context. Repeated references to one captured process never increase n. Duration
+and source groups are displayed in the comparison table. Synthetic aggregate
+analysis rejects duplicate case/repetition rows and separates different builds.
+Chunk delivery counts use the difference between the first and last observed
+samples within the displayed interval. They count network deliveries. Client
+and server positions and movement are taken within the timed interval.
+
+Counter review: process/host CPU and process I/O rates now retain fractional
+values (ProcessCounterRateVersion=2). Older captures remain readable with a
+warning about rounded sample/phase rates. App CPU averages and coverage are
+recomputed from raw cumulative counters; missing/regressing counters fail.
+All heartbeat records must succeed with finite times/integral game ticks.
+Dispatcher probes must span the measurement, with no gap above 3.5 seconds.
+Cumulative JVM wall/monotonic drift above 500 ms invalidates time alignment.
+JVM sample schema 2 records event-file write losses; any recorded loss, including during
+the post-measurement drain, invalidates GC/JFR evidence. Older agent captures
+remain readable with an explicit limitation warning. Offline comparison rejects
+mixed app builds or counter methods within one matrix, while allowing build A
+versus build B. Both build identities and counter versions appear in its report.
+The populated-token diagnostic checks Award's applied delta and executes all
+three counted API calls. Master summary tables retain complete rows and show
+the selected player-count totals, including single-count overrides.
+
+Resultseverything_*ALL-RESULTS-SUMMARY.md — master progress
+Resultseverything_*autoheapautoheap-matrix.csv — 288 default heap cases
+Resultseverything_*auto-fourphaseauto-fourphase-matrix.csv — 2 phase cases
+Resultseverything_*auto-local-pathlocal-irc-path.csv — 2 local IRC cases
+Resultseverything_*auto-chat-spikechat-spike-matrix.csv — 6 spike cases
+ResultsUNATTENDED-LATEST.log — console log
+
+ISOLATION
+---------
+Only the private disposable server uses offline authentication, disabled secure
+profiles, and allow-flight=true; it is checked to bind to 127.0.0.1 before launch.
+No Microsoft/Twitch credentials are required by the player simulator. The normal
+world, normal config and original application repository are not modified.
+Owned child processes are stopped on failure; a closed controller pipe makes
+the bot sidecar exit. Private world markers/link checks remain in place.
+
+TOOLS / CORRECTNESS CHECKS
+-------------------------
+CHECK-TOOL.cmd — syntax and SHA-256 manifest
+Test-Regression.ps1 — scheduler (including all spike slots), evidence and matrix regressions
+Test-RunRecovery.ps1 — isolated concurrency/source/resume tests; optional -MatrixCsv
+Test-Reports.ps1 — PowerShell array/phase/duplicate/context report regressions; optional -SpikeMatrix
+Test-ReportCache.ps1 -MatrixCsv PATH — real evidence copies, cache/tamper checks and report timings
+Test-Comparisons.ps1 — build/counter grouping plus optional real matrix comparison
+Test-JvmAgent.ps1 -JdkHome PATH — real event-writer/sampler fault injection (no Minecraft)
+Test-BuildRecovery.ps1 — atomic setup/interruption tests; optional -Source for real SDK rebuild
+node --test Test-Players.cjs — player plan, isolation, phase and version tests
+Test-Players.ps1 — one/two-player evidence fixtures plus full four-phase traces
+Test-PlayersController.ps1 — real controller pipe/log failure regressions
+Test-PlayersLive.ps1 — short real-server integration, both default counts
+Test-ProcessCounters.ps1 / Test-FailureRecovery.ps1 — existing targeted checks
+START-MICRO.cmd / START-SYNTHETIC-QUICK.cmd — app-side diagnostics
+START-FULL-REAL-WORLD.cmd — separate manually guided real Twitch experiments
+START-COMPARE-MATRICES.cmd — offline matching-case comparisons
+
+The full multi-hour default suite is not certified by short tests. See
+PLAYER-SIMULATION-TEST-RESULTS.txt for what was actually exercised in this package.
+Official bot API: https://github.com/PrismarineJS/mineflayer/blob/master/docs/api.md
