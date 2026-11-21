@@ -34,13 +34,14 @@ This produces actual connected-player/chunk traffic without terrain randomness.
 No combat, mining, survival decisions, human rendering or Twitch network delay
 is simulated. Four-phase idle/recovery retain stationary connected players.
 
-Every Minecraft command-rate case now uses the seven-command rotation
-!night, !weather, !help, !playerlist, !tokens, !tokenleaderboard, !tokenrank.
-!mob and !swarm are excluded. Genuine registered-handler success, correct
-paid token spending and a separate acknowledged Minecraft time-query probe
-are required for every operation. Only !night has independently checked
-Minecraft gameplay state; the probe after other commands verifies server
-responsiveness, not outgoing Twitch replies or a specific weather outcome.
+Every Minecraft command-rate case rotates through !night, !weather, !help,
+!playerlist, !tokens, !tokenleaderboard and !tokenrank, replacing each 64th
+scheduled request with !johnny TCB_Player01. !johnny spawns one persistent,
+invulnerable vindicator. Neither !mob nor !swarm is used. Genuine registered-handler success, correct
+paid token spending and a separate acknowledged Minecraft verification probe
+are required for every operation. !night verifies nighttime, and !johnny
+verifies the growing live tagged-vindicator count. Other probes establish only
+Minecraft responsiveness, not outgoing Twitch replies or a weather outcome.
 Minecraft command-rate caps and global cooldown are disabled only within the
 isolated instrumented build; the original profile settings remain unchanged.
 
