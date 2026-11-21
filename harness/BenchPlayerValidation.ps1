@@ -107,6 +107,7 @@ function Test-BenchPlayerEvidence([string]$CaseDir,$Audit,$Operations) {
         $previousTime=$at;$previousElapsed=$elapsed;$previousCpu=$cpuMs
     }
     $serverDistance=0.0
+    $clientDistance=0.0
     $probesByCommand=[System.Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
     foreach($op in $Operations){
         if($op.Kind -cne 'PlayerProbe'){continue}
@@ -177,7 +178,9 @@ function Test-BenchPlayerEvidence([string]$CaseDir,$Audit,$Operations) {
             if(-not $phaseStates.ContainsKey($phaseKey) -or $phaseStates[$phaseKey].Last.moves-$phaseStates[$phaseKey].First.moves -lt $minimum -or
                 $phaseDistances[$phase] -lt $minimum*.5){throw ('Missing player motion in four-phase '+$phase+' interval.')}
         }}
-        $serverDistance+=$distance;$chunks+=$(if($reducedProbeRate){$newChunks}else{$playerState[$name].chunks})
+        $serverDistance+=$distance
+        $clientDistance+=$playerState[$name].distance-$samplePlayers[0][$name].distance
+        $chunks+=$(if($reducedProbeRate){$newChunks}else{$playerState[$name].chunks})
     }
     $cpuSpan=($during[-1].AtMs-$during[0].AtMs)
     $cpu=100.0*($during[-1].CpuMs-$during[0].CpuMs)/$cpuSpan
@@ -204,7 +207,11 @@ function Test-BenchPlayerEvidence([string]$CaseDir,$Audit,$Operations) {
         }
     })
     return [pscustomobject]@{
-        Count=$a.PlayerCount;MinecraftVersion=$plan.version;ServerDistanceBlocks=$serverDistance;DamageProtectionVerified=$requiresProtection
+        Count=$a.PlayerCount;MinecraftVersion=$plan.version;ServerDistanceBlocks=$serverDistance
+        ServerMeanSpeedBlocksPerSecond=($serverDistance/($activeSeconds*$a.PlayerCount))
+        ClientReportedDistanceBlocks=$clientDistance
+        ServerToClientDistanceRatio=$(if($clientDistance -gt 0){$serverDistance/$clientDistance}else{$null})
+        DamageProtectionVerified=$requiresProtection
         ChunkDeliveries=$chunks;ChunkWindows=$chunkWindows
         NodeCpuCorePct=$cpu;NodeWorkingMiB=(Get-BenchDistribution @($during | ForEach-Object {$_.WorkingMiB}))
     }

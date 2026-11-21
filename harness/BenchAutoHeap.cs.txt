@@ -181,7 +181,7 @@ public partial class TwitchCraft
         long javaTicks=0, startEpochMs=0, endEpochMs=0;
         long measureStartTimestamp=0;
         bool intervalFinished=false;
-        bool ready=false, propertiesVerified=false, forceLoaded=false;
+        bool ready=false, propertiesVerified=false, forceLoaded=false, profilerStoppedEarly=false;
         string? error=null;
         int? effectiveView=null,effectiveSimulation=null;
         string effectiveSource="Unavailable: server debug report does not expose these settings";
@@ -258,6 +258,11 @@ public partial class TwitchCraft
             var debug=await console.ExecuteAsync("perf start","Setup",0,cts.Token);
             if (debug.Status!="Executed")
                 throw new InvalidDataException("Minecraft could not start the effective-settings diagnostic.");
+            // The server writes the same settings report when profiling is stopped early.
+            // If the early stop is not acknowledged, allow the normal 10-second capture to finish.
+            await Task.Delay(3000,cts.Token);
+            var stopped=await console.ExecuteAsync("perf stop","Setup",0,cts.Token);
+            profilerStoppedEarly=stopped.Status=="Executed";
             string debugDir=Path.Combine(config.Server.ServerDirectory,"debug");
             var reportWait=Stopwatch.StartNew();
             string? effectiveReport=null;
@@ -494,7 +499,7 @@ public partial class TwitchCraft
                     ChargeObservationMethod="PaidCommitObserver-v1",InitialViewerBalances=initialViewerBalances,
                     FinalViewerBalances=finalViewerBalances,
                     PhaseMode=phases?"FourPhase":"Fixed",ExpectedConsoleCommands=expected,ExpectedSyntheticChatLines=expectedChat,
-                    JavaPid=javaPid,JavaStartUtcTicks=javaTicks,ServerReady=ready,StartupPropertiesVerified=propertiesVerified,ForcedChunkVerified=forceLoaded,
+                    JavaPid=javaPid,JavaStartUtcTicks=javaTicks,ServerReady=ready,StartupPropertiesVerified=propertiesVerified,ForcedChunkVerified=forceLoaded,ProfilerStoppedEarly=profilerStoppedEarly,
                     RequestedSeconds=seconds,ActualSeconds=actualSeconds,MeasureStartEpochMs=startEpochMs,MeasureEndEpochMs=endEpochMs,
                     MeasureStartTimestamp=measureStartTimestamp,MonotonicFrequency=Stopwatch.Frequency,
                     ConsoleCommands=executedCommands,ScheduledCommands=expected,AttemptedCommands=workload.Length,

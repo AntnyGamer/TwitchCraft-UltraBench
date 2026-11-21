@@ -12,6 +12,7 @@ $lines.Add('')
 $lines.Add('CPU: 100% is one logical core. Memory: MiB. Only cases that pass evidence validation enter aggregates. Invalid and missing measurements remain listed. WM_NULL and dispatcher queue latency are separate from frame rendering.')
 $lines.Add('')
 $lines.Add('The four profiles and 2/4/8/16 GiB maximum heaps are compared within the same workload and duration. A maximum heap is a limit, not consumed RAM. Three repetitions give an initial variability estimate but do not establish statistical significance. No winner is declared for differences smaller than observed variability.')
+$lines.Add('Measurement limitation: TwitchCraft CPU and RAM are sampled from the isolated instrumented app, including its existing benchmark-only probes, command scheduler and Minecraft console requests. These are not zero-overhead measurements of the unmodified app. The Java server and Node player clients are measured separately; GPU utilization and presented frame times are not measured.')
 $lines.Add('Profile comparisons vary both TwitchCraft settings and Minecraft view/simulation distances. Use matched Maximum cases with a retention override to isolate Twitch log retention.')
 $lines.Add('')
 $responsivenessIndex=$lines.Count
@@ -97,7 +98,7 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
             if(-not [string]::IsNullOrWhiteSpace([string]$row.AuditPath) -and (Test-Path -LiteralPath $row.AuditPath -PathType Leaf)){
                 try {
                     $raw=Get-Content -Encoding UTF8 -LiteralPath $row.AuditPath -Raw | ConvertFrom-Json
-                    $lines.Add('  - RAW FAILED-CASE DIAGNOSTIC (not validated, not comparable): attempted seconds='+$raw.ActualSeconds+'/'+$raw.RequestedSeconds+'; command writes='+$raw.WrittenCommands+'/'+$raw.ScheduledCommands+'; Minecraft acknowledged='+$raw.ExecutedCommands+'; dispatcher timeouts='+$raw.DispatcherProbeTimeouts+'; missed deadlines='+$raw.MissedDeadlines+'; shutdown graceful='+$raw.ShutdownGraceful+'. See original audit and raw monitor files.')
+                    $lines.Add('  - RAW FAILED-CASE DIAGNOSTIC (not validated, not comparable): attempted seconds='+$raw.ActualSeconds+'/'+$raw.RequestedSeconds+'; command writes='+$raw.WrittenCommands+'/'+$raw.ScheduledCommands+'; workload operations marked Executed='+$raw.ExecutedCommands+'; dispatcher timeouts='+$raw.DispatcherProbeTimeouts+'; missed deadlines='+$raw.MissedDeadlines+'; shutdown graceful='+$raw.ShutdownGraceful+'. See original audit and raw monitor files.')
                     Add-SchedulerDiagnostics $raw
                 } catch {$lines.Add('  - Raw audit could not be read: '+$_.Exception.Message)}
             }
@@ -175,18 +176,28 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
             $lines.Add('Simulated IRC '+$smoke.Command+' used the registered handler. Frame-to-handler-completion '+(F $smoke.DispatchCompletedMs)+' ms; frame-to-Minecraft verification '+(F $smoke.ServerVerifiedMs)+' ms; tokens charged '+$smoke.TokensCharged+'. This single pre-measurement check excludes Twitch network traffic.')
         }
         Add-SchedulerDiagnostics $a
+        $needsWorkloadTrace=$a.ChatSpikeRecovery -or ($a.PhaseMode -eq 'FourPhase' -and -not $a.LocalIRCPath)
         $workloadOps=@()
-        if(($realHandler -and $a.GameplayCommand -eq 'Mixed') -or
-            $a.ChatSpikeRecovery -or ($a.PhaseMode -eq 'FourPhase' -and -not $a.LocalIRCPath)){
+        if($needsWorkloadTrace){
             $workloadOps=@(Read-BenchJsonArray (Join-Path $caseDir 'operations.json') |
                 Where-Object {$_.Kind -in @('Workload','LocalIRC')})
         }
         if($realHandler -and $a.GameplayCommand -eq 'Mixed'){
             $commandCounts=[System.Collections.Generic.Dictionary[string,int]]::new([StringComparer]::Ordinal)
-            foreach($op in $workloadOps){
-                $name=[string]$op.Command
-                if($commandCounts.ContainsKey($name)){$commandCounts[$name]++}
-                else{$commandCounts[$name]=1}
+            if($needsWorkloadTrace){
+                foreach($op in $workloadOps){
+                    $name=[string]$op.Command
+                    if($commandCounts.ContainsKey($name)){$commandCounts[$name]++}
+                    else{$commandCounts[$name]=1}
+                }
+            } else {
+                # The independent validator proved the complete command sequence.
+                # A fixed-rate report does not need to reparse operations.json.
+                for($i=0;$i -lt [int]$a.ScheduledCommands;$i++){
+                    $name=if($i%$a.AnvilInterval -eq ($a.AnvilInterval-1)){'!anvil'}else{[string]$a.CommandMix[$i%($a.CommandMix.Count-1)]}
+                    if($commandCounts.ContainsKey($name)){$commandCounts[$name]++}
+                    else{$commandCounts[$name]=1}
+                }
             }
             $parts=@(foreach($command in @($a.CommandMix)){
                 $count=if($commandCounts.ContainsKey([string]$command)){$commandCounts[[string]$command]}else{0}
@@ -200,6 +211,7 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
         $lines.Add('Real handler completion latency (verification excluded) P50 / P95 / P99 / max: '+(F $a.CommandLatencyMs.P50)+' / '+(F $a.CommandLatencyMs.P95)+' / '+(F $a.CommandLatencyMs.P99)+' / '+(F $a.CommandLatencyMs.Max)+' ms.')
         if($a.SchemaVersion -eq 5){
             $lines.Add('Minecraft '+$m.Players.MinecraftVersion+'; connected players: '+$a.PlayerCount+'; server-observed horizontal travel: '+(F $m.Players.ServerDistanceBlocks)+' blocks. Client CPU mean: '+(F $m.Players.NodeCpuCorePct)+' core %; resident memory mean: '+(F $m.Players.NodeWorkingMiB.Mean)+' MiB (separate from TwitchCraft/JVM).')
+            $lines.Add('Server-observed mean horizontal speed per active player: '+(F $m.Players.ServerMeanSpeedBlocksPerSecond)+' blocks/s; client-reported travel: '+(F $m.Players.ClientReportedDistanceBlocks)+' blocks; server/client distance ratio: '+(F $m.Players.ServerToClientDistanceRatio)+'. These are estimated travel diagnostics, not fixed-speed guarantees: sampled axis displacements may miss reversals or overstate diagonal travel, so they are not exact path lengths.')
             if($m.Players.DamageProtectionVerified){
                 $lines.Add('Creative mode, Resistance V, full health and safe flight altitude verified for all simulated players. New anvil-compatible scenario flies at Y=300 (legacy Y=320 results are not comparable).')
             }
@@ -221,6 +233,9 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
         }
         $lines.Add('')
         $lines.Add('Requested view/simulation: '+$a.RequestedViewDistance+'/'+$a.RequestedSimulationDistance+'; effective runtime properties: '+$a.EffectiveViewDistance+'/'+$a.EffectiveSimulationDistance+'. '+$a.EffectiveSettingsSource+'. '+$m.TickMethod)
+        if($a.PSObject.Properties.Name -contains 'ProfilerStoppedEarly'){
+            $lines.Add('Pre-measurement Minecraft profiler early stop acknowledged: '+[string]([bool]$a.ProfilerStoppedEarly)+'.')
+        }
         if($a.ChatSpikeRecovery){
             # These 30s baseline/peak/recovery intervals repeat four times.
             # Classification uses the originally SCHEDULED time, not late delivery.
@@ -228,13 +243,13 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
             $lines.Add('')
             $lines.Add('### Chat spike and recovery (four reproducible 30-second cycles)')
             $lines.Add('')
-            $lines.Add('| Period | Executed commands | Local IRC P95 end-to-end (ms) | Minecraft acknowledgment P95 (ms) |')
+            $lines.Add('| Period | Executed commands | Local IRC P95 end-to-end (ms) | Handler completion P95 (ms) |')
             $lines.Add('| --- | ---: | ---: | ---: |')
             foreach($period in @(@{Name='Baseline 15s';Low=0;High=15000},@{Name='Spike 5s';Low=15000;High=20000},@{Name='Recovery 10s';Low=20000;High=30000})){
                 $segment=@($trace | Where-Object { ($_.ScheduledMs % 30000) -ge $period.Low -and ($_.ScheduledMs % 30000) -lt $period.High })
                 $endToEnd=Get-BenchDistribution @($segment | ForEach-Object {[double]$_.EndToEndMs})
-                $ack=Get-BenchDistribution @($segment | ForEach-Object {[double]$_.LatencyMs})
-                $lines.Add('| '+$period.Name+' | '+$segment.Count+' | '+(F $endToEnd.P95)+' | '+(F $ack.P95)+' |')
+                $handlerLatency=Get-BenchDistribution @($segment | ForEach-Object {[double]$_.LatencyMs})
+                $lines.Add('| '+$period.Name+' | '+$segment.Count+' | '+(F $endToEnd.P95)+' | '+(F $handlerLatency.P95)+' |')
             }
             $lines.Add('')
             $lines.Add('Spike/recovery is synthetic local IRC + UI chat-log pressure, with connected simulated players; no Twitch network latency is measured.')
@@ -246,7 +261,7 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
             $lines.Add('')
             $lines.Add('Each phase is grouped by its measured-time interval. JVM heap/GC/tick data come from the real JVM. TPS is estimated from consecutive acknowledged game-time heartbeats wholly within a phase. Tick-ring observations are sampled, not exhaustive. WPF CPU, memory and responsiveness are from the independently monitored application.')
             $lines.Add('')
-            $lines.Add('| Phase | Samples | App CPU % | JVM CPU % | JVM private MiB | JVM heap used MiB | GC pause count / P95 ms | TPS estimate | Tick P95 ms | Executed commands | Command ack P95 ms | UI deadline failures |')
+            $lines.Add('| Phase | Samples | App CPU % | JVM CPU % | JVM private MiB | JVM heap used MiB | GC pause count / P95 ms | TPS estimate | Tick P95 ms | Executed commands | Handler completion P95 ms | UI deadline failures |')
             $lines.Add('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |')
             $samples=@(Read-BenchJsonLines (Join-Path $caseDir 'jvm-samples.jsonl'))
             $events=@(Read-BenchJsonLines (Join-Path $caseDir 'jvm-events.jsonl'))
@@ -262,7 +277,7 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
                 $gc=@($events | Where-Object {$_.Kind -eq 'GCPause' -and $_.StartEpochMs -ge $a.MeasureStartEpochMs+($from*1000) -and $_.StartEpochMs -lt $a.MeasureStartEpochMs+($to*1000)})
                 $tix=@($within | ForEach-Object {$_.ObservedTickMs})
                 $phaseOps=@($ops | Where-Object {$_.ScheduledMs -ge $from*1000 -and $_.ScheduledMs -lt $to*1000})
-                $ackP95=(Get-BenchDistribution @($phaseOps | ForEach-Object {[double]$_.LatencyMs})).P95
+                $handlerP95=(Get-BenchDistribution @($phaseOps | ForEach-Object {[double]$_.LatencyMs})).P95
                 $segment=@($beats | Where-Object {$_.AtMs -ge $from*1000 -and $_.AtMs -lt $to*1000})
                 $rates=New-Object 'System.Collections.Generic.List[double]'
                 for($i=1;$i -lt $segment.Count;$i++){
@@ -275,7 +290,7 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
                 $heap=(Get-BenchDistribution @($within | ForEach-Object {$_.HeapUsedBytes/1MB})).Mean
                 $tpsMean=(Get-BenchDistribution $rates.ToArray()).Mean
                 $tickP95=(Get-BenchDistribution $tix).P95
-                $lines.Add('| '+$name+' | '+$phase[0].Samples+' | '+(F $phase[0].AppCpuCorePct.Mean)+' | '+(F $phase[0].JavaCpuCorePct.Mean)+' | '+(F $phase[0].JavaPrivateMB.Mean)+' | '+(F $heap)+' | '+$gc.Count+' / '+(F $gcP95)+' | '+(F $tpsMean)+' | '+(F $tickP95)+' | '+$executed+' / '+$phaseOps.Count+' | '+(F $ackP95)+' | '+$timedOut+' |')
+                $lines.Add('| '+$name+' | '+$phase[0].Samples+' | '+(F $phase[0].AppCpuCorePct.Mean)+' | '+(F $phase[0].JavaCpuCorePct.Mean)+' | '+(F $phase[0].JavaPrivateMB.Mean)+' | '+(F $heap)+' | '+$gc.Count+' / '+(F $gcP95)+' | '+(F $tpsMean)+' | '+(F $tickP95)+' | '+$executed+' / '+$phaseOps.Count+' | '+(F $handlerP95)+' | '+$timedOut+' |')
             }
             $lines.Add('')
             $lines.Add('Idle and Recovery have no scheduled payload commands; command latency is reported as missing for those phases, not zero. GC pause counts indicate events whose start falls within the phase; straddling boundary effects are possible.')

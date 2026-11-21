@@ -76,19 +76,24 @@ catch-up work is emitted outside the measured interval. A missed command/chat
 deadline (>250ms), missing payload, failure, timeout or late acknowledgment makes
 the case invalid, while preserving its evidence.
 
-Each workload operation writes an execute-store-success wrapper followed by a
-scoreboard query with a unique ID. Only Minecraft's corresponding success value
-counts as executed. An echo marker alone is insufficient. The writer retains
-TwitchCraft's process stdin and write gate. At most 16 acknowledgments can be
-outstanding. Five-second acknowledgment timeouts and raw timestamps expose lost
-operations, backlog and slow command processing. Diagnostic/setup operations have
-different kinds and do not inflate payload counts.
+Each measured payload is an offline IRC frame dispatched through TwitchCraft's
+real command queue and registered handler. The isolated-build hooks observe native
+handler success and, for paid commands, the committed token charge. There is no
+extra Minecraft success query for every payload. Only !night gets an independent
+daytime query; periodic heartbeat and player-position queries provide separate
+server evidence. Diagnostic/setup commands use distinct operation kinds and
+do not inflate payload counts. The scheduler permits at most 16 pending
+workload tasks, including tasks awaiting !night verification. Server
+diagnostic requests have five-second acknowledgment timeouts; handler
+completion is measured separately from Minecraft replies.
 
 UI line counts are calls to the synthetic UI log producer, not proof of rendered
 lines or genuine IRC reception. Command and chat rates are reported accordingly.
-Instrumentation overhead includes one success query per payload, a one-second
-heartbeat/dispatcher probe, a small JVM JSON sample and low-rate JFR events. The
-same instrumentation is used for comparisons within this release; 1.9.25's
+Existing instrumentation overhead includes !night verification, one-second
+heartbeat/dispatcher probes, Input/Render queue probes, player-position queries
+every two seconds, JVM JSON samples and low-rate JFR events. This overhead is
+not zero or separately subtracted from resource measurements. The same
+instrumentation is used for comparisons within this release; 1.9.25's
 paused/helper-process results are not comparable.
 
 ## Continuous ticking and native tick performance
