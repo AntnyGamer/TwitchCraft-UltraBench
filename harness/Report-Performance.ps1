@@ -174,8 +174,12 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
             $lines.Add('Simulated IRC '+$smoke.Command+' used the registered handler. Frame-to-handler-completion '+(F $smoke.DispatchCompletedMs)+' ms; frame-to-Minecraft verification '+(F $smoke.ServerVerifiedMs)+' ms; tokens charged '+$smoke.TokensCharged+'. This single pre-measurement check excludes Twitch network traffic.')
         }
         Add-SchedulerDiagnostics $a
-        $workloadOps=@(Read-BenchJsonArray (Join-Path $caseDir 'operations.json') |
-            Where-Object {$_.Kind -in @('Workload','LocalIRC')})
+        $workloadOps=@()
+        if(($a.RealCommandHandler -and $a.GameplayCommand -eq 'Mixed') -or
+            $a.ChatSpikeRecovery -or ($a.PhaseMode -eq 'FourPhase' -and -not $a.LocalIRCPath)){
+            $workloadOps=@(Read-BenchJsonArray (Join-Path $caseDir 'operations.json') |
+                Where-Object {$_.Kind -in @('Workload','LocalIRC')})
+        }
         if($a.RealCommandHandler -and $a.GameplayCommand -eq 'Mixed'){
             $commandCounts=[System.Collections.Generic.Dictionary[string,int]]::new([StringComparer]::Ordinal)
             foreach($op in $workloadOps){
