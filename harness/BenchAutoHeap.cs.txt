@@ -465,7 +465,7 @@ public partial class TwitchCraft
                 BenchStats.AtomicJson(Path.Combine(Path.GetDirectoryName(auditPath)!,"dispatcher-probes.json"),dispatcherObservations);
                 BenchStats.AtomicJson(auditPath,new {
                     SchemaVersion=5,Profile=profile,Workload=load,HeapGB=heap,
-                    PlayerSimulation=true,PlayerCount=playerCount,PlayerScenario="CreativeFlightSquare128-v4",PlayerNonce=Env("TCB_JVM_NONCE"),
+                    PlayerSimulation=true,PlayerCount=playerCount,PlayerScenario="CreativeFlightSquare128-v5",PlayerNonce=Env("TCB_JVM_NONCE"),
                     RequestedViewDistance=settings.ViewDistance,RequestedSimulationDistance=settings.SimulationDistance,
                     EffectiveViewDistance=effectiveView,EffectiveSimulationDistance=effectiveSimulation,EffectiveSettingsSource=effectiveSource,
                     RequestedLowResourceMode=settings.LowResourceModeEnabled,RequestedMinHeapGB=2,
@@ -505,7 +505,7 @@ public partial class TwitchCraft
                     StartupMs=startupMs,ShutdownMs=shutdownMs,ShutdownGraceful=Runtime.BenchShutdownGraceful,JavaExitCode=Runtime.BenchJavaExitCode,
                     LocalIRCPath=localPath,RenderingFrameTimeMeasured=false,ConnectedPlayer=true,ChatSpikeRecovery=spike,
                     WorkloadSource="Deterministic offline IRC mix through eight registered handlers, with one !anvil placement every 64 commands; paid tokens, observed handler success and Minecraft nighttime/liveness checks; synthetic UI chat and connected players; no Twitch network",
-                    PlayerWorkloadSource="Real offline-authenticated loopback players; creative flight at altitude 320 on a 128-block square; stationary during four-phase idle/recovery. Console position probes verify server-observed movement. No combat, mining or rendering.",
+                    PlayerWorkloadSource="Real offline-authenticated loopback players; creative flight at altitude 300 on a 128-block square; stationary during four-phase idle/recovery. Console position probes verify server-observed movement. No combat, mining or rendering.",
                     Error=error
                 });
             }
