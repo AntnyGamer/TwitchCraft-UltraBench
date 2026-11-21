@@ -34,21 +34,25 @@ This produces actual connected-player/chunk traffic without terrain randomness.
 No combat, mining, survival decisions, human rendering or Twitch network delay
 is simulated. Four-phase idle/recovery retain stationary connected players.
 
-Every Minecraft command-rate case rotates through !night, !weather, !help,
+Every Minecraft command-rate case rotates through !night, !troll TCB_Player01, !help,
 !playerlist, !tokens, !tokenleaderboard and !tokenrank, replacing each
 64th request with !anvil TCB_Player01. The real handler clears a column
 and places an anvil above the simulated player. !mob and !swarm are
-excluded. Handler success, exact token spending and an acknowledged
-Minecraft verification probe are required per operation. !night
-independently verifies nighttime; other probes establish server liveness,
-not outgoing Twitch replies, weather outcome or the transient anvil state.
+excluded. Thirty-two distinct viewers exercise separate funded token
+accounts and leaderboards. Every operation requires registered-handler
+success and exact token spending. Only !night has a dedicated world-state
+verification query; shared server heartbeats establish liveness.
+Handler latency excludes verification queries; neither outgoing Twitch
+replies nor transient anvil placement is independently checked.
 Minecraft command-rate caps and global cooldown are disabled only within the
 isolated instrumented build; the original profile settings remain unchanged.
 
 Schema-4 command/JVM/OS/timing checks remain required. Schema 5 additionally
 requires correct bot identities, continuous client telemetry, acknowledged server
 presence/position probes, corroborated motion/chunk reception and clean exit.
-Probe commands are diagnostic overhead; original workload counts are unchanged.
+Player position probes run every two seconds, and each player must
+receive new chunks during the timed run. Probe commands remain diagnostic
+overhead; scheduled workload counts are unchanged.
 Results are grouped by player count/scenario and never pooled with console-only
 historical measurements. Existing evidence hashes, resume safeguards and private
 world isolation remain enforced. Use NEW results for the live-player revision.
