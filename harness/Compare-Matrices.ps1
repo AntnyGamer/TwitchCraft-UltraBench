@@ -228,7 +228,7 @@ function Read-Matrix([string]$Path) {
         if(-not (Test-Path -LiteralPath $sourcePlanPath -PathType Leaf)){throw 'AutoHeap comparison requires the original autoheap-plan.json.'}
         $sourcePlan=Get-Content -Encoding UTF8 -LiteralPath $sourcePlanPath -Raw | ConvertFrom-Json
         $sourceHashes=@{}
-        foreach($field in @('JarSha256','PlayerScriptSha256','PlayerHarnessSha256','HarnessSha256','LocalPathSha256','EvidenceSha256','JvmAgentSha256','JavaSha256')){
+        foreach($field in @('JarSha256','PlayerScriptSha256','PlayerHarnessSha256','HarnessSha256','LocalPathSha256','EvidenceSha256','JvmAgentSha256','RunnerSha256','MonitorSha256','ValidationSha256','JavaSha256')){
             $value=[string]$sourcePlan.Source.$field
             if($value -notmatch '^[A-Fa-f0-9]{64}$'){throw ('AutoHeap plan has an invalid or missing source hash: '+$field)}
             $sourceHashes[$field]=$value.ToUpperInvariant()
@@ -300,7 +300,7 @@ try {
     $candidate = Read-Matrix $CandidatePath
     if ($baseline.Kind -cne $candidate.Kind) { throw 'Do not compare a synthetic matrix with a guided Minecraft/Twitch matrix.' }
     if ($baseline.Kind -eq 'AutoHeap'){
-        foreach($field in @('JarSha256','PlayerScriptSha256','PlayerHarnessSha256','HarnessSha256','LocalPathSha256','EvidenceSha256','JvmAgentSha256','NodeSha256','BundleSha256')){
+        foreach($field in @('JarSha256','PlayerScriptSha256','PlayerHarnessSha256','HarnessSha256','LocalPathSha256','EvidenceSha256','JvmAgentSha256','RunnerSha256','MonitorSha256','ValidationSha256','NodeSha256','BundleSha256')){
             if($baseline.SourceHashes[$field] -cne $candidate.SourceHashes[$field]){
                 throw ('AutoHeap source '+$field+' differs between runs; server, runtime, player and instrumented measurement code must match.')
             }
