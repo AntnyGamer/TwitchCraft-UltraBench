@@ -153,7 +153,7 @@ function Get-VerifiedMetrics($Row, [string]$Kind, $Evidence) {
         $audit=$Evidence.Audit
         $java=$Evidence.HeapMetrics
         $values=[pscustomobject]@{
-            RequestedSeconds=$audit.RequestedSeconds;BenchmarkSource=($(if($audit.LocalIRCPath){'LocalIRC'}else{'Console'})+$(if($audit.SchemaVersion -eq 5){'|Players='+$audit.PlayerCount+'|'+$audit.PlayerScenario+'|Minecraft='+$java.Players.MinecraftVersion}else{'|NoPlayers'}))
+            RequestedSeconds=$audit.RequestedSeconds;BenchmarkSource=($(if($audit.LocalIRCPath){'LocalIRC'}elseif($audit.SchemaVersion -eq 5){'RegisteredIRC'}else{'Console'})+$(if($audit.SchemaVersion -eq 5){'|Players='+$audit.PlayerCount+'|'+$audit.PlayerScenario+'|Minecraft='+$java.Players.MinecraftVersion}else{'|NoPlayers'}))
             AppCpuMean=$m.AppCpuCorePctTimeWeighted;AppWorkingMeanMB=$java.AppResidentMiB.Mean
             JavaCpuMean=$java.JavaCpuCorePctWindows;JavaWorkingMeanMB=$java.JavaResidentMiB.Mean;JavaPrivateMeanMB=$java.JavaPrivateMiB.Mean
             HeapUsedMeanMB=$java.HeapUsedMiB.Mean;TickP95Ms=$java.ObservedTickMs.P95;TpsMean=$java.TPS.Mean
