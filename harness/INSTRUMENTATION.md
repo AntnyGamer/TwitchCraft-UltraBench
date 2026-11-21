@@ -132,14 +132,17 @@ is rendered frame time or input-to-display latency. Coverage of both is required
 All automated Minecraft scenarios, including the focused -LocalPath experiment,
 start from offline IRC frames at the line-receive boundary. They use the actual
 IRCMessage parser, MainHandler command queue, DispatchAsync, and a deterministic
-seven-command registry mix: !night, !weather, !help, !playerlist, !tokens,
-!tokenleaderboard and !tokenrank. Neither !mob nor !swarm is scheduled.
+eight-command registry mix: !night, !weather, !help, !playerlist, !tokens,
+!tokenleaderboard, !tokenrank and !johnny TCB_Player01. Every 64th request
+uses !johnny, which spawns one persistent invulnerable vindicator; the other
+slots rotate the initial seven. Neither !mob nor !swarm is scheduled.
 An isolated-build-only observer records whether each production handler marked
 success; appropriate token debits and total spending must match the schedule.
-A separate acknowledged Minecraft daytime query follows each handler. It
-independently verifies nighttime for !night, but only server responsiveness for
-other commands. Outgoing Twitch messages and Minecraft weather outcomes are not
-independently verified; !weather randomly chooses rain or thunder. The measured
+A separate acknowledged Minecraft verification query follows each handler.
+It verifies nighttime after !night and checks the growing live tagged-vindicator
+count after !johnny. Other commands receive a daytime-query liveness check. Outgoing Twitch messages and Minecraft weather outcomes are not
+independently verified; !weather randomly chooses rain or thunder. Persistent
+!johnny mobs add actual entity-AI load to the server. The measured
 end-to-end time includes the queue, handler and verification query. All automated
 Minecraft scenarios disable viewer/channel rate caps and global cooldowns only
 in the disposable instrumented app to permit scheduled rates. No real Twitch
