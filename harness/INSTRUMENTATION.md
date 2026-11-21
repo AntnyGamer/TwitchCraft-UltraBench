@@ -129,15 +129,23 @@ WM_NULL measures responsiveness to a Windows message. A separate background WPF
 dispatcher callback measures enqueue-to-execution delay once per second. Neither
 is rendered frame time or input-to-display latency. Coverage of both is required.
 
-The optional Run-AutoHeap -LocalPath test starts with a synthetic IRC frame at
-the line-receive boundary. It uses IRCMessage.TryParse, prefix acceptance,
-MainHandler.QueueCommand, the real DispatchAsync/registry and a registered
-benchmark handler that submits a safe Minecraft command and waits for success.
-It records receive, parsed/accepted, queued, dispatched, submitted, written and
-acknowledged times, with per-stage and end-to-end P50/P95/P99/max. Only this
-separate experiment disables viewer/channel cooldown limits. It does not emulate
-the Twitch socket, TLS, authentication, network reader, deduplication, ordinary
-gameplay handlers or live Twitch network delay. It is included in the default 248-run performance suite.
+All automated Minecraft scenarios, including the focused -LocalPath experiment,
+start from offline IRC frames at the line-receive boundary. They use the actual
+IRCMessage parser, MainHandler command queue, DispatchAsync, and a deterministic
+seven-command registry mix: !night, !weather, !help, !playerlist, !tokens,
+!tokenleaderboard and !tokenrank. Neither !mob nor !swarm is scheduled.
+An isolated-build-only observer records whether each production handler marked
+success; appropriate token debits and total spending must match the schedule.
+A separate acknowledged Minecraft daytime query follows each handler. It
+independently verifies nighttime for !night, but only server responsiveness for
+other commands. Outgoing Twitch messages and Minecraft weather outcomes are not
+independently verified; !weather randomly chooses rain or thunder. The measured
+end-to-end time includes the queue, handler and verification query. All automated
+Minecraft scenarios disable viewer/channel rate caps and global cooldowns only
+in the disposable instrumented app to permit scheduled rates. No real Twitch
+socket, network reader, authentication or live Twitch delay is included.
+The full 397-case plan contains 288 main Minecraft scenarios and 10 additional
+Minecraft four-phase/local-path/spike cases.
 
 ## Validity, resume and reports
 
@@ -148,7 +156,7 @@ evidence are hashed. Checkpoints and offline comparisons recheck hashes and
 semantics. Missing data never becomes a zero or a fabricated successful case.
 
 PERFORMANCE-REPORT.md excludes invalid cases from means and comparisons, separates
-local IRC from direct-console experiments, and shows between-repeat ranges.
+focused IRC scenarios from the other registered-handler command experiments, and shows between-repeat ranges.
 Two repeats are exploratory; the report declares no statistically significant
 winner. The existing startup, synthetic diagnostic and long-soak reports remain.
 Power plan, RAM, CPU and host/background CPU context help identify confounders;
