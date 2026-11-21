@@ -152,7 +152,8 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
         $lines.Add('')
         $lines.Add('| Dispatcher priority | Deadline misses ('+$a.DispatcherDeadlineMs+' ms) | Completed-only P50 / P95 / P99 / max (ms) | First to last missed enqueue |')
         $lines.Add('| --- | ---: | ---: | ---: |')
-        $backgroundMisses=@(Read-BenchJsonArray (Join-Path $caseDir 'dispatcher-probes.json') | Where-Object Status -ceq 'TimedOut')
+        $dispatcherTrace=@(Read-BenchJsonArray (Join-Path $caseDir 'dispatcher-probes.json'))
+        $backgroundMisses=@($dispatcherTrace | Where-Object Status -ceq 'TimedOut')
         Add-DispatcherProbeReport 'Background' $m.DispatcherAttempts $m.DispatcherTimeouts $a.DispatcherLatencyMs $backgroundMisses
         $anomalies=@()
         if($m.DispatcherTimeouts -gt 0){$anomalies+='Background '+$m.DispatcherTimeouts+'/'+$m.DispatcherAttempts}
@@ -173,11 +174,17 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
             $lines.Add('Simulated IRC '+$smoke.Command+' used the registered handler. Frame-to-handler-completion '+(F $smoke.DispatchCompletedMs)+' ms; frame-to-Minecraft verification '+(F $smoke.ServerVerifiedMs)+' ms; tokens charged '+$smoke.TokensCharged+'. This single pre-measurement check excludes Twitch network traffic.')
         }
         Add-SchedulerDiagnostics $a
+        $workloadOps=@(Read-BenchJsonArray (Join-Path $caseDir 'operations.json') |
+            Where-Object {$_.Kind -in @('Workload','LocalIRC')})
         if($a.RealCommandHandler -and $a.GameplayCommand -eq 'Mixed'){
-            $mixOps=@(Read-BenchJsonArray (Join-Path $caseDir 'operations.json') |
-                Where-Object {$_.Kind -in @('Workload','LocalIRC')})
+            $commandCounts=[System.Collections.Generic.Dictionary[string,int]]::new([StringComparer]::Ordinal)
+            foreach($op in $workloadOps){
+                $name=[string]$op.Command
+                if($commandCounts.ContainsKey($name)){$commandCounts[$name]++}
+                else{$commandCounts[$name]=1}
+            }
             $parts=@(foreach($command in @($a.CommandMix)){
-                $count=@($mixOps | Where-Object {$_.Command -ceq $command}).Count
+                $count=if($commandCounts.ContainsKey([string]$command)){$commandCounts[[string]$command]}else{0}
                 $command+': '+$count
             })
             $lines.Add('Registered command mix (one !anvil per 64 commands): '+($parts -join '; ')+'.')
@@ -212,8 +219,7 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
         if($a.ChatSpikeRecovery){
             # These 30s baseline/peak/recovery intervals repeat four times.
             # Classification uses the originally SCHEDULED time, not late delivery.
-            $trace=@(Read-BenchJsonArray (Join-Path $caseDir 'operations.json') |
-                Where-Object {$_.Kind -eq 'LocalIRC' -and $_.Status -eq 'Executed'})
+            $trace=@($workloadOps | Where-Object {$_.Kind -eq 'LocalIRC' -and $_.Status -eq 'Executed'})
             $lines.Add('')
             $lines.Add('### Chat spike and recovery (four reproducible 30-second cycles)')
             $lines.Add('')
@@ -240,8 +246,8 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
             $samples=@(Read-BenchJsonLines (Join-Path $caseDir 'jvm-samples.jsonl'))
             $events=@(Read-BenchJsonLines (Join-Path $caseDir 'jvm-events.jsonl'))
             $beats=@(Read-BenchJsonArray (Join-Path $caseDir 'heartbeats.json') | Sort-Object AtMs)
-            $ops=@(Read-BenchJsonArray (Join-Path $caseDir 'operations.json') | Where-Object {$_.Kind -in @('Workload','LocalIRC')})
-            $ui=@(Read-BenchJsonArray (Join-Path $caseDir 'dispatcher-probes.json'))
+            $ops=$workloadOps
+            $ui=$dispatcherTrace
             $ranges=@([pscustomobject]@{Name='Idle / baseline';Start=0;End=240},[pscustomobject]@{Name='Normal command workload';Start=240;End=660},[pscustomobject]@{Name='Peak workload';Start=660;End=1020},[pscustomobject]@{Name='Recovery';Start=1020;End=1200})
             foreach($range in $ranges){
                 $name=[string]$range.Name;$from=[double]$range.Start;$to=[double]$range.End
