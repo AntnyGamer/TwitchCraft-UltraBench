@@ -80,18 +80,18 @@ REVIEWED-16
 REGISTERED COMMAND WORKLOAD
 ---------------------------
 Every Minecraft case uses eight real registered TwitchCraft commands:
-!night, !weather, !help, !playerlist, !tokens, !tokenleaderboard,
+!night, !troll TCB_Player01, !help, !playerlist, !tokens, !tokenleaderboard,
 !tokenrank and !anvil TCB_Player01. Every 64th request uses !anvil,
 clearing a column and placing an anvil above a simulated player.
 !mob and !swarm are excluded. Offline IRC runs the production parser,
 queue and registered handlers. Paid commands execute real token
 transactions and Minecraft transport. The harness checks genuine handler
-success, token spending and a separate server liveness query. !night also
-verifies Minecraft nighttime; the transient !anvil block is not
-independently checked. Weather can be rain or thunder at random.
-Outgoing Twitch replies and Twitch network latency are not tested.
-High-volume UI chat is synthetic. Handler-to-verification latency
-includes the command queue and server probe. Rate limits and global
+success and token spending across 32 separately funded viewers.
+Only !night runs an independent nighttime verification query; shared
+Minecraft heartbeats establish liveness. The transient !anvil block,
+!troll sound playback, and outgoing Twitch replies are not independently
+verified. High-volume UI chat is synthetic. Reported handler latency
+ends at handler completion, excluding optional verification overhead. Rate limits and global
 cooldowns are disabled only in the isolated build for 1/2/8 cmd/s.
 No fake handler is registered; earlier captures cannot be compared.
 
@@ -256,9 +256,10 @@ readings fail validation. Four-phase idle/recovery must stay still, while normal
 and peak must each contain server-confirmed movement. Start commands carry the
 monitor elapsed time so bots keep the measured phase/deadline clock.
 The startup deadline is ten minutes to cover server boot, player joins and setup.
-Three additional diagnostic console probes per player per second are requested.
-The probes are separate from original scheduled workload commands and their
-latency distributions. Their server cost is part of the measured scenario.
+Three diagnostic console probes per player are requested every two seconds.
+Each simulated player must receive fresh chunks after measurement begins.
+The probes are separate from scheduled workload commands and their latency
+distributions; their server cost is part of the measured scenario.
 
 PERFORMANCE-REPORT.md includes player count, server-observed distance, received
 chunk deliveries and the Node client process's own CPU/resident-memory cost.
