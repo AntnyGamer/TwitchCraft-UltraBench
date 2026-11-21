@@ -14,7 +14,8 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           . .\harness\BenchValidation.ps1
-          $values=[double[]](for($i=1;$i -le 6000;$i++){[double](($i*7919)%10007)/100.0})
+          $values=[System.Collections.Generic.List[double]]::new()
+          for($i=1;$i -le 6000;$i++){$values.Add([double](($i*7919)%10007)/100.0)}
           $v=[System.Collections.Generic.List[double]]::new()
           foreach($x in $values){$v.Add($x)}
           $v.Sort()
