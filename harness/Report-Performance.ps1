@@ -191,8 +191,8 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
                     else{$commandCounts[$name]=1}
                 }
             } else {
-                // The independent validator proved the complete command sequence.
-                // A fixed-rate report does not need to reparse operations.json.
+                # The independent validator proved the complete command sequence.
+                # A fixed-rate report does not need to reparse operations.json.
                 for($i=0;$i -lt [int]$a.ScheduledCommands;$i++){
                     $name=if($i%$a.AnvilInterval -eq ($a.AnvilInterval-1)){'!anvil'}else{[string]$a.CommandMix[$i%($a.CommandMix.Count-1)]}
                     if($commandCounts.ContainsKey($name)){$commandCounts[$name]++}
