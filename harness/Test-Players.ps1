@@ -35,22 +35,22 @@ foreach($scenario in @(@{Count=1;Seconds=60;FourPhase=$false},@{Count=2;Seconds=
     $plan=@{host='127.0.0.1';port=25597;count=$count;seconds=$seconds;fourPhase=$fourPhase;nonce=$nonce;version='26.1'}
     $summary=[pscustomobject]@{Count=$count;Nonce=$nonce;Graceful=$true;Error=$null}
     Write-Json $plan 'player-plan.json';Write-Json @{Pid=42;StartUtcTicks=123;Nonce=$nonce} 'player-process.json';Write-Json $summary 'player-summary.json'
-    $trace=@();$events=@();$ops=@()
-    foreach($type in @('ready','armed','started')){$events+=@{type=$type;pid=42;nonce=$nonce;count=$count;version='26.1';viewDistance=32}}
+    $trace=[System.Collections.Generic.List[object]]::new();$events=[System.Collections.Generic.List[object]]::new();$ops=[System.Collections.Generic.List[object]]::new()
+    foreach($type in @('ready','armed','started')){$events.Add(@{type=$type;pid=42;nonce=$nonce;count=$count;version='26.1';viewDistance=32})}
     for($t=0;$t -lt $seconds;$t++){
         if($t -gt 0){
             $players=@()
             $active=Active-Time $t
             for($i=0;$i -lt $count;$i++){$pos=Position $active $i;$players+=@{name=('TCB_Player'+($i+1).ToString('00'));x=$pos[0];y=320;z=$pos[1];moves=$active*20;distance=$active*4;chunks=$t+1}}
             $payload=@{type='sample';pid=42;nonce=$nonce;elapsedMs=$t*1000;players=$players}
-            $trace+=[pscustomobject]@{AtMs=($t*1000+20);Payload=$payload;CpuMs=$t*10;WorkingMiB=100};$events+=$payload
+            $trace.Add([pscustomobject]@{AtMs=($t*1000+20);Payload=$payload;CpuMs=$t*10;WorkingMiB=100});$events.Add($payload)
         }
         for($i=0;$i -lt $count;$i++){
             $name='TCB_Player'+($i+1).ToString('00');$pos=Position (Active-Time ($t+.2)) $i
             $commands=@(('execute if entity @a[name='+$name+',gamemode=creative]'),('data get entity '+$name+' Pos[0] 1000'),('data get entity '+$name+' Pos[2] 1000'))
             for($axis=0;$axis -lt 3;$axis++){
                 $result=if($axis -eq 0){1}elseif($axis -eq 1){[Math]::Floor($pos[0]*1000)}else{[Math]::Floor($pos[1]*1000)}
-                $ops+=[pscustomobject]@{Kind='PlayerProbe';Command=$commands[$axis];TimeBasis='Measured';Status='Executed';Result=$result;SubmittedMs=($t*1000+100);WrittenMs=($t*1000+101);AckMs=($t*1000+200)}
+                $ops.Add([pscustomobject]@{Kind='PlayerProbe';Command=$commands[$axis];TimeBasis='Measured';Status='Executed';Result=$result;SubmittedMs=($t*1000+100);WrittenMs=($t*1000+101);AckMs=($t*1000+200)})
             }
         }
     }
