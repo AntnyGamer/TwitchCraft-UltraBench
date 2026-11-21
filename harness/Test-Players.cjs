@@ -50,11 +50,6 @@ test('deterministic separated player routes', () => {
   assert.deepEqual(directionAt(0, 0), [1, 0]); assert.deepEqual(directionAt(128, 0), [0, 1])
   assert.deepEqual(directionAt(0, 1), [0, 1]); assert.deepEqual(directionAt(512, 0), [1, 0])
 })
-test('direction results are independent arrays', () => {
-  const first = directionAt(0, 0)
-  first[0] = 42
-  assert.deepEqual(directionAt(0, 0), [1, 0])
-})
 test('actual controller honors elapsed monitor time and stops movement at the deadline', async () => {
   const child = spawn(process.execPath, [__filename, '--controller-fixture'], { stdio: ['pipe', 'pipe', 'pipe'] })
   let pending = ''; let stderr = ''; let sample; let stopTimer

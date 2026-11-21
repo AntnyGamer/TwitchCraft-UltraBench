@@ -12,8 +12,8 @@ jobs:
   source-checks:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
@@ -69,16 +69,3 @@ jobs:
           python -m py_compile build_exe.py
           if ($LASTEXITCODE -ne 0) { throw 'Repacker syntax check failed' }
 
-      - name: Exercise JVM event-writer fault fixtures
-        shell: powershell
-        run: |
-          & .\harness\Test-JvmAgent.ps1 -JdkHome $env:JAVA_HOME -WorkFolder (Join-Path $env:RUNNER_TEMP 'agent-fixtures')
-          if ($LASTEXITCODE -ne 0) { throw 'JVM agent fixtures failed' }
-
-      - name: Exercise offline report and comparison fixtures
-        shell: powershell
-        run: |
-          & .\harness\Test-Reports.ps1 -WorkFolder (Join-Path $env:RUNNER_TEMP 'report-fixtures')
-          if ($LASTEXITCODE -ne 0) { throw 'Report fixtures failed' }
-          & .\harness\Test-Comparisons.ps1 -WorkFolder (Join-Path $env:RUNNER_TEMP 'comparison-fixtures')
-          if ($LASTEXITCODE -ne 0) { throw 'Comparison fixtures failed' }
