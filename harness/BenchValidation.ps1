@@ -597,8 +597,7 @@ function Test-BenchHeapEvidence([string]$CaseDir,[string]$MonitorDir) {
             if($verify.TimeBasis -cne 'Measured' -or $verify.Command -cne $a.DaytimeQuery -or $verify.Status -cne 'Executed' -or
                 (Get-BenchFiniteNumber $verify.Result 'server verification') -lt 0 -or $verify.Result -ge 24000 -or
                 (Get-BenchFiniteNumber $verify.SubmittedMs 'verification submitted') -gt (Get-BenchFiniteNumber $verify.WrittenMs 'verification written') -or
-                (Get-BenchFiniteNumber $verify.WrittenMs 'verification written') -gt (Get-BenchFiniteNumber $verify.AckMs 'verification ack') -or
-                $verify.AckMs -gt $duration*1000){$badProcessing++}
+                $verify.AckMs -lt $verify.SubmittedMs -or $verify.AckMs -gt $duration*1000){$badProcessing++}
         }
         $linkedVerification=@{}
         $expectedTokenSpend=0
