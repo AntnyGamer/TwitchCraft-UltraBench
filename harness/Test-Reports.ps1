@@ -139,6 +139,7 @@ try {
     & $ReportShell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $tool 'Report-Performance.ps1') -Folder $fixedFolder
     Assert ($LASTEXITCODE -eq 0) 'fixed-mix report formatter failed'
     $fixedText=[IO.File]::ReadAllText((Join-Path $fixedFolder 'PERFORMANCE-REPORT.md'))
+    if($fixedText -match 'INVALID/MISSING|No valid Minecraft'){Write-Host $fixedText}
     Assert ($fixedText -notmatch 'INVALID/MISSING|No valid Minecraft') 'fixed-mix report failed without raw operations'
     Assert ($fixedText.Contains('!night: 9; !troll: 10; !help: 9; !playerlist: 9; !tokens: 9; !tokenleaderboard: 9; !tokenrank: 9; !anvil: 1')) 'fixed-mix deterministic counts incorrect'
     Assert ($fixedText.Contains('Pre-measurement Minecraft profiler early stop acknowledged: True.')) 'profiler stop reporting missing'
