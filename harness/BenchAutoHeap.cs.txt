@@ -163,7 +163,7 @@ public partial class TwitchCraft
     private async Task RunBenchHeapAsync()
     {
         string Env(string name) => Environment.GetEnvironmentVariable(name) ?? "";
-        string auditPath=Env("TCB_AUDIT"), readyPath=Env("TCB_READY_FLAG"), startPath=Env("TCB_START_FLAG");
+        string auditPath=Env("TCB_AUDIT"), readyPath=Env("TCB_READY_FLAG"), startPath=Env("TCB_START_FLAG"), finishPath=Env("TCB_MONITOR_FINISH_FLAG");
         string profile=Env("TCB_PROFILE"), load=Env("TCB_WORKLOAD");
         int seconds=int.Parse(Env("TCB_SECONDS")), heap=int.Parse(Env("TCB_HEAP_GB"));
         bool phases=Env("TCB_HEAP_PHASE_MODE")=="1", localPath=Env("TCB_LOCAL_PATH")=="1";
@@ -420,8 +420,15 @@ public partial class TwitchCraft
                 initialGameplayTokens-finalGameplayTokens != expectedGameplayTokenSpend)
                 throw new InvalidDataException("Registered commands were missing, rejected, unverified or incorrectly charged.");
             if (missedDeadlines>0 || missedChatDeadlines>0 || console.PauseLines>0) throw new InvalidDataException("Missed workload deadlines or server pause detected.");
-            // Leave both processes alive while the monitor completes its final sample.
-            await Task.Delay(5000);
+            // The monitor writes this flag only after its measured sampling ends.
+            // Preserve the original five-second fallback if the signal is absent.
+            if (finishPath.Length == 0) await Task.Delay(5000);
+            else
+            {
+                var monitorWait=Stopwatch.StartNew();
+                while (!File.Exists(finishPath) && monitorWait.Elapsed.TotalSeconds<5)
+                    await Task.Delay(50);
+            }
         }
         catch (Exception ex)
         {
