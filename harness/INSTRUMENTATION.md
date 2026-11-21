@@ -163,17 +163,19 @@ PERFORMANCE-REPORT.md excludes invalid cases from means and comparisons, separat
 focused IRC scenarios from the other registered-handler command experiments, and shows between-repeat ranges.
 Two repeats are exploratory; the report declares no statistically significant
 winner. The existing startup, synthetic diagnostic and long-soak reports remain.
-Power plan, RAM, CPU and host/background CPU context help identify confounders. The separate Node.js player simulator is included in the monitor's background CPU estimate, not in TwitchCraft or JVM CPU;
-clock-speed snapshots do not establish thermal throttling.
+Power plan, RAM, CPU and host/background CPU context help identify confounders.
+The separate Node.js player simulator contributes to the monitor's background
+CPU estimate, not to TwitchCraft or JVM CPU. Clock-speed snapshots do not
+establish thermal throttling.
 
 ## Remaining boundaries
 
 The automated Minecraft suite has connected simulated protocol clients
 that move and receive chunks, but it does not measure human interactions,
 game-client graphics rendering, combat/mining or real Twitch network delay.
-The original manual/live test tools remain available. No thermal sensor/throttling proof,
-WPF frame rendering, genuine Twitch network latency or exact allocation tracing
-is claimed. Other Minecraft versions/modded servers require compatible native
+The original manual/live test tools remain available. No thermal sensor or
+throttling proof, WPF frame rendering, genuine Twitch network latency or exact
+allocation tracing is claimed. Other Minecraft versions/modded servers require compatible native
 diagnostics and may fail honestly; other environments must be checked independently.
 
 Primary background references: [Minecraft's JMX announcement](https://feedback.minecraft.net/hc/en-us/articles/360044911972-Minecraft-Java-Edition-Nether-Release),
