@@ -131,18 +131,20 @@ is rendered frame time or input-to-display latency. Coverage of both is required
 
 All automated Minecraft scenarios, including the focused -LocalPath case,
 use offline IRC frames through the real parser, queue, DispatchAsync and
-registered handlers. Seven commands rotate: !night, !weather, !help,
+registered handlers. Seven commands rotate: !night, !troll, !help,
 !playerlist, !tokens, !tokenleaderboard and !tokenrank. Every 64th
 request instead invokes !anvil TCB_Player01, which clears a column and
 places an anvil above a real simulated player. !mob and !swarm are not
 scheduled. This frequency controls the additional world-physics workload.
 
 The isolated-build observer requires real handler success, and the token
-ledger must agree with per-command costs. An independent Minecraft daytime
-query follows every handler; it proves nighttime for !night and server
-responsiveness for the other handlers. Temporary block placement from !anvil,
-weather outcome and outgoing Twitch messages are NOT independently verified.
-The end-to-end latency includes the queue, handler and verification query.
+ledger must agree with per-command costs across 32 separately funded viewers.
+An independent daytime query follows only !night; ordinary Minecraft
+heartbeats establish server responsiveness for other handlers. Temporary
+block placement from !anvil, sound playback and outgoing Twitch messages
+are NOT independently verified. Handler completion is timed separately
+from optional verification, and player position probes run every two seconds.
+Measured chunk counters must increase during timing.
 The disposable app disables viewer/channel rate limits and global gameplay
 cooldowns only to exercise the scheduled workload. No Twitch socket,
 authentication, network reader or live Twitch network delay is involved.
