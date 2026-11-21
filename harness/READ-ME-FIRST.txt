@@ -75,6 +75,21 @@ REVIEWED-16
   Completed-only latency distributions exclude misses, which are reported with
   counts, rates, and the first and last missed enqueue timestamps.
 
+REGISTERED COMMAND WORKLOAD
+---------------------------
+All automated Minecraft performance cases now dispatch real !night commands
+through TwitchCraft's production IRC parser, gameplay queue, registered handler,
+token charge/refund path, and actual server command transport. Each paid
+command is cross-checked by a separate acknowledged Minecraft daytime query.
+The recorded command latency includes queueing, handler work and verification.
+The offline frame does NOT involve a Twitch socket or live viewers; high-volume
+chat-log UI traffic is still synthetic. In this isolated build, game command
+rate limits and the global cooldown are disabled to measure the requested
+1/2/8 command-per-second workload. There is no benchmark-only command handler.
+Use fresh result folders; the prior direct-console results are not comparable.
+Actual handler processing can exceed strict scheduling deadlines; if so, the
+case is reported invalid instead of accepted with missing work.
+
 FOCUSED LOG EXPERIMENTS
 ----------------------
 Use --full -LogTrial <name> to select only that experiment, for example:
