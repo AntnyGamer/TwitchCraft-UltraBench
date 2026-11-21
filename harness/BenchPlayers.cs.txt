@@ -81,7 +81,7 @@ internal sealed class BenchPlayers : IAsyncDisposable
             foreach(string command in new[]{
                 "gamemode creative "+name,
                 "effect give "+name+" minecraft:resistance "+(seconds+180).ToString(System.Globalization.CultureInfo.InvariantCulture)+" 4 true",
-                "tp "+name+" "+(i*64)+" 320 0"
+                "tp "+name+" "+(i*64)+" 300 0"
             }) {
                 var op=await console.ExecuteAsync(command,"PlayerSetup",0,ct);
                 if(op.Status!="Executed") throw new InvalidDataException("Player setup was not acknowledged.");
