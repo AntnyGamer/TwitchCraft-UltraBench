@@ -181,11 +181,11 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
                 $command+': '+$count
             })
             $lines.Add('Registered command mix (one !anvil per 64 commands): '+($parts -join '; ')+'.')
-            $lines.Add('Expected gameplay token spend: '+$a.ExpectedGameplayTokenSpend+'; !night cost: '+$a.GameplayNightCost+'; !weather cost: '+$a.GameplayWeatherCost+'; !anvil cost: '+$a.GameplayAnvilCost+'.')
+            $lines.Add('Expected gameplay token spend: '+$a.ExpectedGameplayTokenSpend+' across '+$a.BenchmarkViewerCount+' separate viewers; !night cost: '+$a.GameplayNightCost+'; !troll cost: '+$a.GameplayTrollCost+'; !anvil cost: '+$a.GameplayAnvilCost+'.')
         }
         $lines.Add('Commands scheduled / attempted / written / executed / failed / timed out: '+$a.ScheduledCommands+' / '+$a.AttemptedCommands+' / '+$a.WrittenCommands+' / '+$a.ExecutedCommands+' / '+$a.FailedCommands+' / '+$a.TimedOutCommands+'. Executed rate: '+(F $a.AchievedCommandRate)+'/s; chat rate: '+(F $a.AchievedChatRate)+'/s. Maximum backlog: '+$a.MaxBacklog+'; missed deadlines: '+$a.MissedDeadlines+'; timing drift: '+(F $a.TimingDriftMs)+' ms.')
         $lines.Add('')
-        $lines.Add('Handler dispatch through Minecraft verification probe P50 / P95 / P99 / max: '+(F $a.CommandLatencyMs.P50)+' / '+(F $a.CommandLatencyMs.P95)+' / '+(F $a.CommandLatencyMs.P99)+' / '+(F $a.CommandLatencyMs.Max)+' ms.')
+        $lines.Add('Real handler completion latency (verification excluded) P50 / P95 / P99 / max: '+(F $a.CommandLatencyMs.P50)+' / '+(F $a.CommandLatencyMs.P95)+' / '+(F $a.CommandLatencyMs.P99)+' / '+(F $a.CommandLatencyMs.Max)+' ms.')
         if($a.SchemaVersion -eq 5){
             $lines.Add('Minecraft '+$m.Players.MinecraftVersion+'; connected players: '+$a.PlayerCount+'; server-observed horizontal travel: '+(F $m.Players.ServerDistanceBlocks)+' blocks. Client CPU mean: '+(F $m.Players.NodeCpuCorePct)+' core %; resident memory mean: '+(F $m.Players.NodeWorkingMiB.Mean)+' MiB (separate from TwitchCraft/JVM).')
             if($m.Players.DamageProtectionVerified){
@@ -200,7 +200,7 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
                 $lines.Add('| '+$window.Phase+' | '+$window.Player+' | '+(F $window.FirstSeconds)+' | '+(F $window.LastSeconds)+' | '+$window.Deliveries+' |')
             }
         }
-        if($a.RealCommandHandler){$lines.Add('Offline IRC end-to-end P50 / P95 / P99 / max: '+(F $a.EndToEndMs.P50)+' / '+(F $a.EndToEndMs.P95)+' / '+(F $a.EndToEndMs.P99)+' / '+(F $a.EndToEndMs.Max)+' ms. Stages are preserved in operations.json. Eight genuine registered TwitchCraft handlers run, including !anvil placing an anvil every 64 commands. Each operation checks handler success and token spending. !night independently verifies Minecraft nighttime; other commands, including !anvil, use Minecraft time-query liveness probes rather than independent proof of transient block placement. No Twitch network or outgoing chat delivery is measured.')}
+        if($a.RealCommandHandler){$lines.Add('Offline IRC-to-handler completion P50 / P95 / P99 / max: '+(F $a.EndToEndMs.P50)+' / '+(F $a.EndToEndMs.P95)+' / '+(F $a.EndToEndMs.P99)+' / '+(F $a.EndToEndMs.Max)+' ms. Stages are preserved in operations.json. Eight genuine registered TwitchCraft handlers run, including !anvil placing an anvil every 64 commands. Each operation checks handler success and token spending across 32 viewers. !night independently verifies Minecraft nighttime; the shared heartbeat monitors server liveness without a redundant query after every other handler. The sound effect and transient anvil state are not independently proved. No Twitch network or outgoing chat delivery is measured.')}
         if($a.RealCommandHandler){
             $lines.Add('')
             $lines.Add('| IRC stage | P50 ms | P95 ms | P99 ms | Maximum ms |')
