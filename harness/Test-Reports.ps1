@@ -119,6 +119,8 @@ try {
         @{N='RealCommandHandler';V=$true},@{N='GameplayCommand';V='Mixed'},
         @{N='CommandMix';V=@('!night','!troll','!help','!playerlist','!tokens','!tokenleaderboard','!tokenrank','!anvil')},
         @{N='AnvilInterval';V=64},@{N='LocalIRCStagesMs';V=@{Handler=(Dist 2)}},
+        @{N='ExpectedGameplayTokenSpend';V=100},@{N='BenchmarkViewerCount';V=32},
+        @{N='GameplayNightCost';V=15},@{N='GameplayTrollCost';V=5},@{N='GameplayAnvilCost';V=5},
         @{N='EndToEndMs';V=(Dist 2)},@{N='ProfilerStoppedEarly';V=$true},
         @{N='PlayerCount';V=1},@{N='PlayerScenario';V='CreativeFlightSquare128-v6'})){
         $fixedAudit | Add-Member -NotePropertyName $item.N -NotePropertyValue $item.V
