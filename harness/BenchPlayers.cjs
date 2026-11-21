@@ -108,7 +108,9 @@ async function run (config, createBot = require('mineflayer').createBot, input =
     async function travel () {
       while (!stopping) {
         const t = elapsed()
-        if (!armed || started === null || finished || t >= c.seconds || !activeAt(t, c.fourPhase)) {
+        // No movement phase follows recovery; keep the bot connected without idle movement polling.
+        if (started !== null && (t >= c.seconds || (c.fourPhase && t >= 1020))) return
+        if (!armed || started === null || finished || !activeAt(t, c.fourPhase)) {
           await new Promise(resolve => setTimeout(resolve, 25)); continue
         }
         const [dx, dz] = directionAt(s.distance, s.index)
