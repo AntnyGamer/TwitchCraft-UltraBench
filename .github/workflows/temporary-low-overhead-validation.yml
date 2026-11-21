@@ -1,0 +1,43 @@
+name: Temporary accuracy and low-overhead build verification
+
+on:
+  push:
+    branches: [bench/accuracy-evidence-comparison-20261120]
+
+permissions:
+  contents: read
+
+jobs:
+  accuracy-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          repository: AntnyGamer/TwitchCraft
+          path: twitchcraft-source
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify Windows comparison and report fixtures
+        shell: powershell
+        run: |
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File harness/Test-Comparisons.ps1 -WorkFolder "$env:RUNNER_TEMP\compare-lowoverhead"
+          if ($LASTEXITCODE -ne 0) { throw 'Comparison fixtures failed' }
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File harness/Test-Reports.ps1 -WorkFolder "$env:RUNNER_TEMP\reports-lowoverhead"
+          if ($LASTEXITCODE -ne 0) { throw 'Report fixtures failed' }
+      - name: Compile current TwitchCraft with native token-observer injection
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = Join-Path $env:GITHUB_WORKSPACE 'twitchcraft-source'
+          $result = Join-Path $env:RUNNER_TEMP 'accuracy-instrumented-build'
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File harness/Run-SyntheticBench.ps1 -Source $source -Suite Quick -BuildOnly -OutputFolder $result
+          if ($LASTEXITCODE -ne 0) { throw 'Native-observer isolated build failed' }
+          if (-not (Test-Path -LiteralPath (Join-Path $result 'app\TwitchCraft.exe'))) { throw 'Missing isolated executable' }
+      - name: Verify native paid-charge observation, not timed balance reads
+        shell: powershell
+        run: |
+          $code = Get-Content harness/BenchLocalPath.cs.txt -Raw
+          if ($code -match 'int before = Tokens.GetBalance\(viewer\)' -or $code -match 'op.TokensCharged = before - Tokens.GetBalance\(viewer\)') { throw 'Timed balance reads remained' }
+          if ($code -notmatch 'BenchObservePaidCommandCharge' -or $code -notmatch 'BenchGameplayViewerBalances') { throw 'Native observer or after-interval reconciliation missing' }
