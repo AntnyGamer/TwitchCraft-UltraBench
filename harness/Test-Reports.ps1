@@ -105,44 +105,6 @@ try {
     $syntheticRows[0].ValidRun='False';@($syntheticRows[0]) | Export-Csv -LiteralPath $clean -NoTypeInformation
     & $ReportShell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $tool 'Analyze-Matrix.ps1') -MatrixPath $clean
     Assert ($LASTEXITCODE -eq 0) 'all-invalid synthetic matrix crashed source grouping'
-    # Temporary review-only coverage: fixed-rate schema-5 report avoids JSON parsing.
-    $fixedFolder=Join-Path $WorkFolder 'fixed-mix-fixture'
-    $fixed=New-FormatCase $fixedFolder 'case-fixed' 9 ('a'*64)
-    $fixed.Workload='Low'
-    $auditFile=$fixed.AuditPath
-    $fixedAudit=Get-Content -LiteralPath $auditFile -Raw | ConvertFrom-Json
-    $fixedAudit.SchemaVersion=5
-    $fixedAudit.Workload='Low'
-    $fixedAudit.PhaseMode='Fixed'
-    $fixedAudit.ScheduledCommands=65
-    foreach($item in @(
-        @{N='RealCommandHandler';V=$true},@{N='GameplayCommand';V='Mixed'},
-        @{N='CommandMix';V=@('!night','!troll','!help','!playerlist','!tokens','!tokenleaderboard','!tokenrank','!anvil')},
-        @{N='AnvilInterval';V=64},@{N='LocalIRCStagesMs';V=@{Handler=(Dist 2)}},
-        @{N='ExpectedGameplayTokenSpend';V=100},@{N='BenchmarkViewerCount';V=32},
-        @{N='GameplayNightCost';V=15},@{N='GameplayTrollCost';V=5},@{N='GameplayAnvilCost';V=5},
-        @{N='EndToEndMs';V=(Dist 2)},@{N='ProfilerStoppedEarly';V=$true},
-        @{N='PlayerCount';V=1},@{N='PlayerScenario';V='CreativeFlightSquare128-v6'})){
-        $fixedAudit | Add-Member -NotePropertyName $item.N -NotePropertyValue $item.V
-    }
-    Json $fixedAudit $auditFile
-    $fixedCase=Split-Path -Parent $auditFile
-    $fixedMetrics=Get-Content -LiteralPath (Join-Path $fixedCase 'fixture-metrics.json') -Raw | ConvertFrom-Json
-    $fixedMetrics | Add-Member -NotePropertyName Players -NotePropertyValue @{
-        MinecraftVersion='26.3';ServerDistanceBlocks=200;ServerMeanSpeedBlocksPerSecond=1.5
-        ClientReportedDistanceBlocks=200;ServerToClientDistanceRatio=1
-        NodeCpuCorePct=10;NodeWorkingMiB=(Dist 100);DamageProtectionVerified=$false;ChunkWindows=@()
-    }
-    Json $fixedMetrics (Join-Path $fixedCase 'fixture-metrics.json')
-    Remove-Item -LiteralPath (Join-Path $fixedCase 'operations.json') -Force
-    @($fixed) | Export-Csv -LiteralPath (Join-Path $fixedFolder 'autoheap-matrix.csv') -NoTypeInformation
-    & $ReportShell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $tool 'Report-Performance.ps1') -Folder $fixedFolder
-    Assert ($LASTEXITCODE -eq 0) 'fixed-mix report formatter failed'
-    $fixedText=[IO.File]::ReadAllText((Join-Path $fixedFolder 'PERFORMANCE-REPORT.md'))
-    if($fixedText -match 'INVALID/MISSING|No valid Minecraft'){Write-Host $fixedText}
-    Assert ($fixedText -notmatch 'INVALID/MISSING|No valid Minecraft') 'fixed-mix report failed without raw operations'
-    Assert ($fixedText.Contains('!night: 9; !troll: 10; !help: 9; !playerlist: 9; !tokens: 9; !tokenleaderboard: 9; !tokenrank: 9; !anvil: 1')) 'fixed-mix deterministic counts incorrect'
-    Assert ($fixedText.Contains('Pre-measurement Minecraft profiler early stop acknowledged: True.')) 'profiler stop reporting missing'
 } finally {$env:TCB_REPORT_VALIDATION=$saved}
 if($SpikeMatrix){
     $native=Join-Path $WorkFolder 'verified-spike-report';[void][IO.Directory]::CreateDirectory($native)
