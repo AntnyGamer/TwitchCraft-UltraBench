@@ -60,6 +60,8 @@ foreach($scenario in @(@{Count=1;Seconds=60;FourPhase=$false},@{Count=2;Seconds=
     $events[0].viewDistance=32;Save-Trace -Raw
     $metrics=Test-BenchPlayerEvidence $case $audit $ops
     Assert ($metrics.Count -eq $count -and $metrics.ServerDistanceBlocks -gt 200*$count) ('Connected p'+$count+' fixture should pass')
+    Assert ($metrics.ServerMeanSpeedBlocksPerSecond -gt 3.5 -and $metrics.ServerMeanSpeedBlocksPerSecond -lt 4.2) 'Server-observed player speed must match the fixture route'
+    Assert ($metrics.ClientReportedDistanceBlocks -gt 200*$count -and $metrics.ServerToClientDistanceRatio -gt .8 -and $metrics.ServerToClientDistanceRatio -lt 1.2) 'Independent server/client travel diagnostics disagree'
     $whole=@($metrics.ChunkWindows | Where-Object {$_.Phase -eq 'Whole run'})
     Assert ($whole.Count -eq $count -and @($whole | Where-Object {$_.Deliveries -ne ($seconds-2)}).Count -eq 0) 'reported chunk deltas exclude the counter at the first sample'
     if($fourPhase){Assert (@($metrics.ChunkWindows).Count -eq 5*$count) 'chunk deltas are present for the whole case and each of the four phases'}
