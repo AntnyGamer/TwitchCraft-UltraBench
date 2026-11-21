@@ -43,6 +43,7 @@ internal sealed class BenchPlayers : IAsyncDisposable
             try {
             using var raw=new StreamWriter(Path.Combine(folder,"player-events.jsonl"));
             while(await process.StandardOutput.ReadLineAsync() is string line) {
+                double receivedMs = console.Clock.Elapsed.TotalMilliseconds;
                 // Buffer raw telemetry until the reader closes; no forced disk flush on each timed sample.
                 await raw.WriteLineAsync(line);
                 try {
@@ -59,7 +60,7 @@ internal sealed class BenchPlayers : IAsyncDisposable
                             armed.TrySetResult(true); break;
                         case "sample": if(console.Clock.Measured) {
                             process.Refresh();
-                            samples.Enqueue(new {AtMs=console.Clock.Elapsed.TotalMilliseconds,Payload=e.Clone(),CpuMs=process.TotalProcessorTime.TotalMilliseconds,WorkingMiB=process.WorkingSet64/1048576.0});
+                            samples.Enqueue(new {AtMs=receivedMs,Payload=e.Clone(),CpuMs=process.TotalProcessorTime.TotalMilliseconds,WorkingMiB=process.WorkingSet64/1048576.0});
                         } break;
                     }
                 } catch(Exception ex) { failure=ex.ToString(); }
