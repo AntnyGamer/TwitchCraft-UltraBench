@@ -163,15 +163,15 @@ PERFORMANCE-REPORT.md excludes invalid cases from means and comparisons, separat
 focused IRC scenarios from the other registered-handler command experiments, and shows between-repeat ranges.
 Two repeats are exploratory; the report declares no statistically significant
 winner. The existing startup, synthetic diagnostic and long-soak reports remain.
-Power plan, RAM, CPU and host/background CPU context help identify confounders;
+Power plan, RAM, CPU and host/background CPU context help identify confounders. The separate Node.js player simulator is included in the monitor's background CPU estimate, not in TwitchCraft or JVM CPU;
 clock-speed snapshots do not establish thermal throttling.
 
 ## Remaining boundaries
 
-There is no connected gameplay client in the automatic suite. Console entity
-commands and forced chunks do not reproduce player movement, interactions,
-client rendering or continuous player-driven chunk generation. The original
-manual/live test tools remain available. No thermal sensor/throttling proof,
+The automated Minecraft suite has connected simulated protocol clients
+that move and receive chunks, but it does not measure human interactions,
+game-client graphics rendering, combat/mining or real Twitch network delay.
+The original manual/live test tools remain available. No thermal sensor/throttling proof,
 WPF frame rendering, genuine Twitch network latency or exact allocation tracing
 is claimed. Other Minecraft versions/modded servers require compatible native
 diagnostics and may fail honestly; other environments must be checked independently.
