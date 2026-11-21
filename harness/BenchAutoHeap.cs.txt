@@ -460,6 +460,7 @@ public partial class TwitchCraft
                 var operations=console?.Operations.ToArray() ?? Array.Empty<BenchOperation>();
                 var workload=operations.Where(o=>o.Kind is "Workload" or "LocalIRC").ToArray();
                 var handlerLatency=BenchStats.Distribution(workload.Where(o=>o.LatencyMs.HasValue).Select(o=>o.LatencyMs!.Value));
+                int executedCommands=workload.Count(o=>o.Status=="Executed");
                 BenchStats.AtomicJson(Path.Combine(Path.GetDirectoryName(auditPath)!,"operations.json"),operations);
                 BenchStats.AtomicJson(Path.Combine(Path.GetDirectoryName(auditPath)!,"heartbeats.json"),heartbeat.ToArray());
                 BenchStats.AtomicJson(Path.Combine(Path.GetDirectoryName(auditPath)!,"chat-windows.json"),chatWindows);
@@ -481,11 +482,11 @@ public partial class TwitchCraft
                     JavaPid=javaPid,JavaStartUtcTicks=javaTicks,ServerReady=ready,StartupPropertiesVerified=propertiesVerified,ForcedChunkVerified=forceLoaded,
                     RequestedSeconds=seconds,ActualSeconds=actualSeconds,MeasureStartEpochMs=startEpochMs,MeasureEndEpochMs=endEpochMs,
                     MeasureStartTimestamp=measureStartTimestamp,MonotonicFrequency=Stopwatch.Frequency,
-                    ConsoleCommands=workload.Count(o=>o.Status=="Executed"),ScheduledCommands=expected,AttemptedCommands=workload.Length,
-                    WrittenCommands=workload.Count(o=>o.WrittenMs.HasValue),ExecutedCommands=workload.Count(o=>o.Status=="Executed"),
+                    ConsoleCommands=executedCommands,ScheduledCommands=expected,AttemptedCommands=workload.Length,
+                    WrittenCommands=workload.Count(o=>o.WrittenMs.HasValue),ExecutedCommands=executedCommands,
                     FailedCommands=workload.Count(o=>o.Status is "Failed" or "Rejected"),TimedOutCommands=workload.Count(o=>o.Status=="TimedOut"),
                     PendingCommands=workload.Count(o=>o.Status=="Attempted"),MissedDeadlines=missedDeadlines,MissedChatDeadlines=missedChatDeadlines,MaxBacklog=maxBacklog,MaxLatenessMs=maxLatenessMs,MaxChatLatenessMs=maxChatLatenessMs,
-                    AchievedCommandRate=actualSeconds>0?workload.Count(o=>o.Status=="Executed")/actualSeconds:0,
+                    AchievedCommandRate=actualSeconds>0?executedCommands/actualSeconds:0,
                     AchievedChatRate=actualSeconds>0?chat/actualSeconds:0,TimingDriftMs=(actualSeconds-seconds)*1000,
                     SyntheticChatLines=chat,Failures=failures,PauseLines=console?.PauseLines??0,
                     CommandLatencyMs=handlerLatency,
