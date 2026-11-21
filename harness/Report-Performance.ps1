@@ -98,7 +98,7 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
             if(-not [string]::IsNullOrWhiteSpace([string]$row.AuditPath) -and (Test-Path -LiteralPath $row.AuditPath -PathType Leaf)){
                 try {
                     $raw=Get-Content -Encoding UTF8 -LiteralPath $row.AuditPath -Raw | ConvertFrom-Json
-                    $lines.Add('  - RAW FAILED-CASE DIAGNOSTIC (not validated, not comparable): attempted seconds='+$raw.ActualSeconds+'/'+$raw.RequestedSeconds+'; command writes='+$raw.WrittenCommands+'/'+$raw.ScheduledCommands+'; Minecraft acknowledged='+$raw.ExecutedCommands+'; dispatcher timeouts='+$raw.DispatcherProbeTimeouts+'; missed deadlines='+$raw.MissedDeadlines+'; shutdown graceful='+$raw.ShutdownGraceful+'. See original audit and raw monitor files.')
+                    $lines.Add('  - RAW FAILED-CASE DIAGNOSTIC (not validated, not comparable): attempted seconds='+$raw.ActualSeconds+'/'+$raw.RequestedSeconds+'; command writes='+$raw.WrittenCommands+'/'+$raw.ScheduledCommands+'; handlers marked executed='+$raw.ExecutedCommands+'; dispatcher timeouts='+$raw.DispatcherProbeTimeouts+'; missed deadlines='+$raw.MissedDeadlines+'; shutdown graceful='+$raw.ShutdownGraceful+'. See original audit and raw monitor files.')
                     Add-SchedulerDiagnostics $raw
                 } catch {$lines.Add('  - Raw audit could not be read: '+$_.Exception.Message)}
             }
@@ -243,13 +243,13 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
             $lines.Add('')
             $lines.Add('### Chat spike and recovery (four reproducible 30-second cycles)')
             $lines.Add('')
-            $lines.Add('| Period | Executed commands | Local IRC P95 end-to-end (ms) | Minecraft acknowledgment P95 (ms) |')
+            $lines.Add('| Period | Executed commands | Local IRC P95 end-to-end (ms) | Handler completion P95 (ms) |')
             $lines.Add('| --- | ---: | ---: | ---: |')
             foreach($period in @(@{Name='Baseline 15s';Low=0;High=15000},@{Name='Spike 5s';Low=15000;High=20000},@{Name='Recovery 10s';Low=20000;High=30000})){
                 $segment=@($trace | Where-Object { ($_.ScheduledMs % 30000) -ge $period.Low -and ($_.ScheduledMs % 30000) -lt $period.High })
                 $endToEnd=Get-BenchDistribution @($segment | ForEach-Object {[double]$_.EndToEndMs})
-                $ack=Get-BenchDistribution @($segment | ForEach-Object {[double]$_.LatencyMs})
-                $lines.Add('| '+$period.Name+' | '+$segment.Count+' | '+(F $endToEnd.P95)+' | '+(F $ack.P95)+' |')
+                $handlerLatency=Get-BenchDistribution @($segment | ForEach-Object {[double]$_.LatencyMs})
+                $lines.Add('| '+$period.Name+' | '+$segment.Count+' | '+(F $endToEnd.P95)+' | '+(F $handlerLatency.P95)+' |')
             }
             $lines.Add('')
             $lines.Add('Spike/recovery is synthetic local IRC + UI chat-log pressure, with connected simulated players; no Twitch network latency is measured.')
@@ -261,7 +261,7 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
             $lines.Add('')
             $lines.Add('Each phase is grouped by its measured-time interval. JVM heap/GC/tick data come from the real JVM. TPS is estimated from consecutive acknowledged game-time heartbeats wholly within a phase. Tick-ring observations are sampled, not exhaustive. WPF CPU, memory and responsiveness are from the independently monitored application.')
             $lines.Add('')
-            $lines.Add('| Phase | Samples | App CPU % | JVM CPU % | JVM private MiB | JVM heap used MiB | GC pause count / P95 ms | TPS estimate | Tick P95 ms | Executed commands | Command ack P95 ms | UI deadline failures |')
+            $lines.Add('| Phase | Samples | App CPU % | JVM CPU % | JVM private MiB | JVM heap used MiB | GC pause count / P95 ms | TPS estimate | Tick P95 ms | Executed commands | Handler completion P95 ms | UI deadline failures |')
             $lines.Add('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |')
             $samples=@(Read-BenchJsonLines (Join-Path $caseDir 'jvm-samples.jsonl'))
             $events=@(Read-BenchJsonLines (Join-Path $caseDir 'jvm-events.jsonl'))
@@ -277,7 +277,7 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
                 $gc=@($events | Where-Object {$_.Kind -eq 'GCPause' -and $_.StartEpochMs -ge $a.MeasureStartEpochMs+($from*1000) -and $_.StartEpochMs -lt $a.MeasureStartEpochMs+($to*1000)})
                 $tix=@($within | ForEach-Object {$_.ObservedTickMs})
                 $phaseOps=@($ops | Where-Object {$_.ScheduledMs -ge $from*1000 -and $_.ScheduledMs -lt $to*1000})
-                $ackP95=(Get-BenchDistribution @($phaseOps | ForEach-Object {[double]$_.LatencyMs})).P95
+                $handlerP95=(Get-BenchDistribution @($phaseOps | ForEach-Object {[double]$_.LatencyMs})).P95
                 $segment=@($beats | Where-Object {$_.AtMs -ge $from*1000 -and $_.AtMs -lt $to*1000})
                 $rates=New-Object 'System.Collections.Generic.List[double]'
                 for($i=1;$i -lt $segment.Count;$i++){
@@ -290,7 +290,7 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
                 $heap=(Get-BenchDistribution @($within | ForEach-Object {$_.HeapUsedBytes/1MB})).Mean
                 $tpsMean=(Get-BenchDistribution $rates.ToArray()).Mean
                 $tickP95=(Get-BenchDistribution $tix).P95
-                $lines.Add('| '+$name+' | '+$phase[0].Samples+' | '+(F $phase[0].AppCpuCorePct.Mean)+' | '+(F $phase[0].JavaCpuCorePct.Mean)+' | '+(F $phase[0].JavaPrivateMB.Mean)+' | '+(F $heap)+' | '+$gc.Count+' / '+(F $gcP95)+' | '+(F $tpsMean)+' | '+(F $tickP95)+' | '+$executed+' / '+$phaseOps.Count+' | '+(F $ackP95)+' | '+$timedOut+' |')
+                $lines.Add('| '+$name+' | '+$phase[0].Samples+' | '+(F $phase[0].AppCpuCorePct.Mean)+' | '+(F $phase[0].JavaCpuCorePct.Mean)+' | '+(F $phase[0].JavaPrivateMB.Mean)+' | '+(F $heap)+' | '+$gc.Count+' / '+(F $gcP95)+' | '+(F $tpsMean)+' | '+(F $tickP95)+' | '+$executed+' / '+$phaseOps.Count+' | '+(F $handlerP95)+' | '+$timedOut+' |')
             }
             $lines.Add('')
             $lines.Add('Idle and Recovery have no scheduled payload commands; command latency is reported as missing for those phases, not zero. GC pause counts indicate events whose start falls within the phase; straddling boundary effects are possible.')
