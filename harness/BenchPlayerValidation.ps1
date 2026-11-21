@@ -11,7 +11,7 @@ function Get-BenchPlayerPhase([double]$AtMs,[bool]$FourPhase) {
 }
 function Test-BenchPlayerEvidence([string]$CaseDir,$Audit,$Operations) {
     $a=$Audit
-    if($a.PlayerSimulation -ne $true -or $a.ConnectedPlayer -ne $true -or $a.PlayerScenario -cnotin @('CreativeFlightSquare128-v1','CreativeFlightSquare128-v2','CreativeFlightSquare128-v3','CreativeFlightSquare128-v4') -or
+    if($a.PlayerSimulation -ne $true -or $a.ConnectedPlayer -ne $true -or $a.PlayerScenario -cnotin @('CreativeFlightSquare128-v1','CreativeFlightSquare128-v2','CreativeFlightSquare128-v3','CreativeFlightSquare128-v4','CreativeFlightSquare128-v5') -or
         $a.PlayerCount -lt 1 -or $a.PlayerCount -gt 8 -or $a.PlayerCount -ne [Math]::Floor($a.PlayerCount) -or $a.PlayerNonce -cnotmatch '^[0-9a-f]{32}$') {throw 'Missing/invalid live-player scenario identity.'}
     $plan=Get-Content -LiteralPath (Join-Path $CaseDir 'player-plan.json') -Raw | ConvertFrom-Json
     $identity=Get-Content -LiteralPath (Join-Path $CaseDir 'player-process.json') -Raw | ConvertFrom-Json
@@ -26,7 +26,8 @@ function Test-BenchPlayerEvidence([string]$CaseDir,$Audit,$Operations) {
     $ready=@($events | Where-Object {$_.type -ceq 'ready'})[0]
     if($ready.count -ne $a.PlayerCount -or $ready.version -cne $plan.version){throw 'Player protocol version/count mismatch.'}
     if($a.PlayerScenario -cne 'CreativeFlightSquare128-v1' -and $ready.viewDistance -ne 32){throw 'Player view request would cap the Maximum server profile.'}
-    $requiresProtection=$a.PlayerScenario -ceq 'CreativeFlightSquare128-v4'
+    $requiresProtection=$a.PlayerScenario -cin @('CreativeFlightSquare128-v4','CreativeFlightSquare128-v5')
+    $expectedY=if($a.PlayerScenario -ceq 'CreativeFlightSquare128-v5'){300}else{320}
     if($requiresProtection){
         $armed=@($events | Where-Object {$_.type -ceq 'armed'})[0]
         if($armed.protectedCount -ne $a.PlayerCount){throw 'Not all players confirmed damage protection before the case.'}
@@ -36,6 +37,13 @@ function Test-BenchPlayerEvidence([string]$CaseDir,$Audit,$Operations) {
             $confirmed=@($Operations | Where-Object {$_.Kind -ceq 'PlayerSetup' -and $_.TimeBasis -ceq 'Startup' -and
                 $_.Command -ceq $effect -and $_.Status -ceq 'Executed' -and $_.Result -eq 1}).Count
             if($confirmed -ne 1){throw ('Missing server acknowledgment of protection for '+$name)}
+            if($a.PlayerScenario -ceq 'CreativeFlightSquare128-v5'){
+                $teleport='tp '+$name+' '+(($i-1)*64)+' 300 0'
+                if(@($Operations | Where-Object {$_.Kind -ceq 'PlayerSetup' -and $_.TimeBasis -ceq 'Startup' -and
+                    $_.Command -ceq $teleport -and $_.Status -ceq 'Executed' -and $_.Result -eq 1}).Count -ne 1){
+                    throw ('Missing safe-altitude teleport acknowledgment for '+$name)
+                }
+            }
             if($plan.version -like '26.*'){
                 $damage='damage '+$name+' 1 minecraft:generic'
                 $rejected=@($Operations | Where-Object {$_.Kind -ceq 'PlayerSetup' -and $_.TimeBasis -ceq 'Startup' -and
@@ -72,10 +80,10 @@ function Test-BenchPlayerEvidence([string]$CaseDir,$Audit,$Operations) {
             if($seen.ContainsKey([string]$p.name)){throw 'Duplicate player in one sample.'};$seen.Add([string]$p.name,$p)
             foreach($field in @('x','y','z','moves','distance','chunks')){[void](Get-BenchFiniteNumber $p.$field ('player '+$field))}
             if($requiresProtection -and ($p.protected -isnot [bool] -or -not $p.protected -or
-                (Get-BenchFiniteNumber $p.health 'simulated player health') -ne 20 -or $p.y -lt 319 -or $p.y -gt 321)){
+                (Get-BenchFiniteNumber $p.health 'simulated player health') -ne 20 -or $p.y -lt ($expectedY-1) -or $p.y -gt ($expectedY+1))){
                 throw 'Simulated player damage protection or safe altitude was lost during measurement.'
             }
-            if($p.y -lt 310 -or $p.y -gt 330 -or $p.moves -lt 0 -or $p.distance -lt 0 -or $p.chunks -lt 0 -or
+            if($p.y -lt ($expectedY-10) -or $p.y -gt ($expectedY+10) -or $p.moves -lt 0 -or $p.distance -lt 0 -or $p.chunks -lt 0 -or
                 $p.moves -ne [Math]::Floor($p.moves) -or $p.chunks -ne [Math]::Floor($p.chunks)){throw 'Invalid player position/counters.'}
             if($playerState.ContainsKey([string]$p.name)){
                 $before=$playerState[[string]$p.name]
