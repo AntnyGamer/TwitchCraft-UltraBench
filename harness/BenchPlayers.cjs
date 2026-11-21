@@ -110,6 +110,11 @@ async function run (config, createBot = require('mineflayer').createBot, input =
         const t = elapsed()
         // No movement phase follows recovery; keep the bot connected without idle movement polling.
         if (started !== null && (t >= c.seconds || (c.fourPhase && t >= 1020))) return
+        // One phase-boundary timer replaces repeated polling throughout the initial idle period.
+        if (started !== null && c.fourPhase && t < 240) {
+          await new Promise(resolve => setTimeout(resolve, Math.max(1, (240 - t) * 1000)))
+          continue
+        }
         if (!armed || started === null || finished || !activeAt(t, c.fourPhase)) {
           await new Promise(resolve => setTimeout(resolve, 25)); continue
         }
