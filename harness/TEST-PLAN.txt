@@ -35,13 +35,13 @@ No combat, mining, survival decisions, human rendering or Twitch network delay
 is simulated. Four-phase idle/recovery retain stationary connected players.
 
 Every Minecraft command-rate case rotates through !night, !weather, !help,
-!playerlist, !tokens, !tokenleaderboard and !tokenrank, replacing each 64th
-scheduled request with !johnny TCB_Player01. !johnny spawns one persistent,
-invulnerable vindicator. Neither !mob nor !swarm is used. Genuine registered-handler success, correct
-paid token spending and a separate acknowledged Minecraft verification probe
-are required for every operation. !night verifies nighttime, and !johnny
-verifies the growing live tagged-vindicator count. Other probes establish only
-Minecraft responsiveness, not outgoing Twitch replies or a weather outcome.
+!playerlist, !tokens, !tokenleaderboard and !tokenrank, replacing each
+64th request with !anvil TCB_Player01. The real handler clears a column
+and places an anvil above the simulated player. !mob and !swarm are
+excluded. Handler success, exact token spending and an acknowledged
+Minecraft verification probe are required per operation. !night
+independently verifies nighttime; other probes establish server liveness,
+not outgoing Twitch replies, weather outcome or the transient anvil state.
 Minecraft command-rate caps and global cooldown are disabled only within the
 isolated instrumented build; the original profile settings remain unchanged.
 
