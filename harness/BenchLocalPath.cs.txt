@@ -1,6 +1,5 @@
 ﻿// Registered TwitchCraft command handling for isolated Minecraft workloads.
 using System;
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
 using System.Threading;
@@ -10,7 +9,6 @@ namespace TwitchCraft_V1;
 
 public sealed partial class MainHandler
 {
-    private readonly ConcurrentDictionary<string, BenchOperation> _benchPath = new();
 
     internal async Task<object> BenchRegisteredCommandSmokeAsync(CancellationToken ct)
     {
