@@ -533,9 +533,17 @@ function Test-BenchHeapEvidence([string]$CaseDir,[string]$MonitorDir) {
         $events=@(Read-BenchJsonLines (Join-Path $CaseDir 'jvm-events.jsonl'))
         $during=@($events | Where-Object {$_.EpochMs -ge $a.MeasureStartEpochMs -and $_.EpochMs -le $a.MeasureEndEpochMs})
         $os=@(Import-Csv -LiteralPath (Join-Path $MonitorDir 'samples.csv'))
-        if($a.SchemaVersion -ne 5 -or $a.RealCommandHandler -ne $true -or $a.GameplayCommand -cne '!night' -or
-            $a.GameplayCommandCost -le 0 -or $a.DaytimeQuery -cnotin @('time query daytime','time query minecraft:day')){
-            throw 'Only real registered gameplay commands are accepted; start a fresh run.'
+        $registeredMix=@('!night','!weather','!help','!playerlist','!tokens','!tokenleaderboard','!tokenrank')
+        if($a.SchemaVersion -ne 5 -or $a.RealCommandHandler -ne $true -or $a.GameplayCommand -cne 'Mixed' -or
+            $a.GameplayNightCost -le 0 -or $a.GameplayWeatherCost -le 0 -or
+            $a.DaytimeQuery -cnotin @('time query daytime','time query minecraft:day') -or
+            @($a.CommandMix).Count -ne $registeredMix.Count){
+            throw 'Only the documented real mixed-command workload is accepted; start a fresh run.'
+        }
+        for($mixIndex=0;$mixIndex -lt $registeredMix.Count;$mixIndex++){
+            if($a.CommandMix[$mixIndex] -cne $registeredMix[$mixIndex]){
+                throw 'Recorded command mix differs from the actual workload contract.'
+            }
         }
         $sampleSchemas=@{}
         foreach($sample in $allSamples){
@@ -586,12 +594,13 @@ function Test-BenchHeapEvidence([string]$CaseDir,[string]$MonitorDir) {
             if([string]$verify.ID -cnotmatch '^tcb[1-9][0-9]*$' -or $verificationById.ContainsKey([string]$verify.ID)){$badProcessing++}
             $verificationById[[string]$verify.ID]=$verify
             if($verify.TimeBasis -cne 'Measured' -or $verify.Command -cne $a.DaytimeQuery -or $verify.Status -cne 'Executed' -or
-                (Get-BenchFiniteNumber $verify.Result 'server daytime') -lt 13000 -or $verify.Result -ge 14000 -or
+                (Get-BenchFiniteNumber $verify.Result 'server daytime') -lt 0 -or $verify.Result -ge 24000 -or
                 (Get-BenchFiniteNumber $verify.SubmittedMs 'verification submitted') -gt (Get-BenchFiniteNumber $verify.WrittenMs 'verification written') -or
                 (Get-BenchFiniteNumber $verify.WrittenMs 'verification written') -gt (Get-BenchFiniteNumber $verify.AckMs 'verification ack') -or
                 $verify.AckMs -gt $duration*1000){$badProcessing++}
         }
         $linkedVerification=@{}
+        $expectedTokenSpend=0
         for($index=0;$index -lt $ops.Count;$index++) {
             $op=$ops[$index]
             if([string]$op.ID -cnotmatch '^tcb[1-9][0-9]*$' -or $unique.ContainsKey([string]$op.ID)){$badDelivery++};$unique[[string]$op.ID]=$true
@@ -608,8 +617,11 @@ function Test-BenchHeapEvidence([string]$CaseDir,[string]$MonitorDir) {
             $ack=Get-BenchFiniteNumber $op.AckMs 'command acknowledgment time'
             $latency=Get-BenchFiniteNumber $op.LatencyMs 'command latency'
             $expectedKind=if($a.LocalIRCPath){'LocalIRC'}else{'Workload'}
-            $expectedCommand='!night'
+            $expectedCommand=$registeredMix[$index%$registeredMix.Count]
+            $expectedCharge=if($expectedCommand -ceq '!night'){$a.GameplayNightCost}elseif($expectedCommand -ceq '!weather'){$a.GameplayWeatherCost}else{0}
+            $expectedTokenSpend+=$expectedCharge
             if($op.TimeBasis -cne 'Measured' -or $op.Kind -cne $expectedKind -or $op.Command -cne $expectedCommand -or
+                $op.HandlerSucceeded -isnot [bool] -or $op.HandlerSucceeded -ne $true -or
                 [Math]::Abs($scheduled-$due) -gt .001 -or $attempt -lt $due-.001 -or $submitted -lt $attempt -or $written -lt $submitted -or
                 $written-$due -gt 250 -or $written -ge $duration*1000 -or $written -lt 0){$badDelivery++}
             if($a.PhaseMode -eq 'FourPhase' -and (($index -lt 840 -and $written -ge 660000) -or $written -ge 1020000)){$badDelivery++}
@@ -622,7 +634,8 @@ function Test-BenchHeapEvidence([string]$CaseDir,[string]$MonitorDir) {
                 $verification=$verificationById[$verificationId]
                 if($written -ne (Get-BenchFiniteNumber $verification.WrittenMs 'verification written') -or
                     $ack -ne (Get-BenchFiniteNumber $verification.AckMs 'verification ack') -or
-                    (Get-BenchFiniteNumber $op.TokensCharged 'paid tokens') -ne $a.GameplayCommandCost){$badProcessing++}
+                    (Get-BenchFiniteNumber $op.TokensCharged 'paid tokens') -ne $expectedCharge -or
+                    ($expectedCommand -ceq '!night' -and ($verification.Result -lt 13000 -or $verification.Result -ge 14000))){$badProcessing++}
             }
             if($a.RealCommandHandler){
                 $stages=@($attempt,(Get-BenchFiniteNumber $op.ReceivedMs 'IRC receive time'),(Get-BenchFiniteNumber $op.ParsedMs 'IRC parse time'),(Get-BenchFiniteNumber $op.QueuedMs 'IRC queue time'),(Get-BenchFiniteNumber $op.DispatchedMs 'IRC dispatch time'),$submitted,$ack)
@@ -632,8 +645,9 @@ function Test-BenchHeapEvidence([string]$CaseDir,[string]$MonitorDir) {
         }
         if(@($allOps | Where-Object {$_.Kind -cnotin @('Setup','Heartbeat','Boundary','Workload','LocalIRC','Verification','PlayerSetup','PlayerProbe')}).Count){$badDelivery++}
         if($verificationOps.Count -ne $expected -or $linkedVerification.Count -ne $expected -or
+            $a.ExpectedGameplayTokenSpend -ne $expectedTokenSpend -or
             (Get-BenchFiniteNumber $a.InitialGameplayTokens 'initial gameplay tokens') -
-            (Get-BenchFiniteNumber $a.FinalGameplayTokens 'final gameplay tokens') -ne $expected*$a.GameplayCommandCost){$badProcessing++}
+            (Get-BenchFiniteNumber $a.FinalGameplayTokens 'final gameplay tokens') -ne $expectedTokenSpend){$badProcessing++}
         if(@($chatTrace).Count -ne $duration){$badDelivery++}
         $chatTotal=0;$chatLate=0
         for($second=0;$second -lt @($chatTrace).Count;$second++){
