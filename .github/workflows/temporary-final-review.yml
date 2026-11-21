@@ -1,0 +1,31 @@
+name: Temporary final UltraBench review checks
+on:
+  push:
+    branches: [bench/accuracy-evidence-comparison-20261120]
+permissions:
+  contents: read
+jobs:
+  final-review:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Verify comparator cases and report fixtures
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File harness/Test-Comparisons.ps1 -WorkFolder "$env:RUNNER_TEMP\final-comparison-check"
+          if ($LASTEXITCODE -ne 0) { throw 'Comparator fixtures failed' }
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File harness/Test-Reports.ps1 -WorkFolder "$env:RUNNER_TEMP\final-report-check"
+          if ($LASTEXITCODE -ne 0) { throw 'Reporting fixtures failed' }
+      - name: Verify comparison source fields are all present in saved plans
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $runner=Get-Content harness/Run-AutoHeap.ps1 -Raw
+          $comparison=Get-Content harness/Compare-Matrices.ps1 -Raw
+          foreach($field in @('JarSha256','PlayerScriptSha256','PlayerHarnessSha256','HarnessSha256','LocalPathSha256','EvidenceSha256','JvmAgentSha256','RunnerSha256','MonitorSha256','ValidationSha256','JavaSha256')) {
+            if (-not $runner.Contains($field) -or -not $comparison.Contains($field)) {throw "Untracked measurement provenance: $field"}
+          }
+          foreach($field in @('NodeSha256','BundleSha256')) {
+            if (-not $comparison.Contains($field) -or -not (Get-Content harness/Setup-Players.ps1 -Raw).Contains($field)){throw "Missing player runtime hash: $field"}
+          }
