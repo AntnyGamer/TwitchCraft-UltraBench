@@ -77,16 +77,20 @@ REVIEWED-16
 
 REGISTERED COMMAND WORKLOAD
 ---------------------------
-All automated Minecraft performance cases now dispatch real !night commands
-through TwitchCraft's production IRC parser, gameplay queue, registered handler,
-token charge/refund path, and actual server command transport. Each paid
-command is cross-checked by a separate acknowledged Minecraft daytime query.
-The recorded command latency includes queueing, handler work and verification.
-The offline frame does NOT involve a Twitch socket or live viewers; high-volume
-chat-log UI traffic is still synthetic. In this isolated build, game command
-rate limits and the global cooldown are disabled to measure the requested
-1/2/8 command-per-second workload. There is no benchmark-only command handler.
-Use fresh result folders; the prior direct-console results are not comparable.
+Every automated Minecraft case uses a deterministic seven-command rotation:
+!night, !weather, !help, !playerlist, !tokens, !tokenleaderboard, !tokenrank.
+!mob and !swarm are excluded. Offline IRC enters TwitchCraft's real parser,
+queue, and registered handlers. Paid commands execute token transactions and
+real Minecraft transport. The harness observes genuine handler success and
+token spending, and acknowledges a separate server-liveness query for each
+operation. !night also verifies Minecraft nighttime. The !weather handler
+randomly chooses rain/thunder; its resulting weather is not independently
+verified. Outgoing Twitch replies and Twitch network latency are not tested.
+High-volume UI chat lines are synthetic. Handler-to-verification latency
+includes the command queue and probe. Game command rate limits and global
+cooldowns are disabled only in the isolated build for scheduled 1/2/8 cmd/s.
+No artificial command handler is registered. Use fresh results: the prior
+console-only and !night-only captures are not directly comparable.
 Actual handler processing can exceed strict scheduling deadlines; if so, the
 case is reported invalid instead of accepted with missing work.
 
