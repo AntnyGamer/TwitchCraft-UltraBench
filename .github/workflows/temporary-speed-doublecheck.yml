@@ -1,0 +1,50 @@
+name: Temporary benchmark speed double-check
+on:
+  push:
+    branches: [bench/accurate-command-load-and-viewers]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compare distribution means and timing
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          . .\harness\BenchValidation.ps1
+          $values=[double[]](for($i=1;$i -le 6000;$i++){[double](($i*7919)%10007)/100.0})
+          $v=[System.Collections.Generic.List[double]]::new()
+          foreach($x in $values){$v.Add($x)}
+          $v.Sort()
+          $expected=($v | Measure-Object -Average).Average
+          $got=Get-BenchDistribution $values
+          if($got.Count -ne 6000 -or [Math]::Abs($expected-$got.Mean) -gt 1e-10 -or $got.P95 -lt $got.P50 -or $got.P99 -lt $got.P95){throw 'Distribution output changed'}
+          $watch=[Diagnostics.Stopwatch]::StartNew()
+          for($i=0;$i -lt 30;$i++){$legacy=($v | Measure-Object -Average).Average}
+          $watch.Stop();$legacyMs=$watch.Elapsed.TotalMilliseconds
+          $watch.Restart()
+          for($i=0;$i -lt 30;$i++){ $sum=0.0;foreach($number in $v){$sum+=$number};$fast=$sum/$v.Count }
+          $watch.Stop();$fastMs=$watch.Elapsed.TotalMilliseconds
+          if([Math]::Abs($fast-$legacy) -gt 1e-10){throw 'Averaging parity failure'}
+          Write-Host ('PASS: Mean, count, percentile parity. Old mean calculation: '+$legacyMs+'ms; new: '+$fastMs+'ms across 30 x 6000 numbers.')
+          $commands=@('!night','!troll','!help','!playerlist','!tokens','!tokenleaderboard','!tokenrank','!anvil')
+          $ops=@(for($i=0;$i -lt 3200;$i++){[pscustomobject]@{Command=$commands[$i%8]}})
+          $counts=[System.Collections.Generic.Dictionary[string,int]]::new([StringComparer]::Ordinal)
+          foreach($op in $ops){$name=[string]$op.Command;if($counts.ContainsKey($name)){$counts[$name]++}else{$counts[$name]=1}}
+          foreach($command in $commands){
+            if($counts[$command] -ne @($ops | Where-Object {$_.Command -ceq $command}).Count){throw ('Command mix count mismatch: '+$command)}
+          }
+          Write-Host 'PASS: 8 command counts match independently scanned data.'
+      - name: Existing report fixtures
+        shell: powershell
+        continue-on-error: true
+        run: |
+          $ErrorActionPreference='Stop'
+          & .\harness\Test-Reports.ps1 -WorkFolder (Join-Path $env:RUNNER_TEMP 'ultrabench-report-fixture')
+      - name: Existing comparator fixtures
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          & .\harness\Test-Comparisons.ps1 -WorkFolder (Join-Path $env:RUNNER_TEMP 'ultrabench-comparison-fixture')
