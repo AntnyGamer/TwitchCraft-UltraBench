@@ -1,0 +1,33 @@
+name: Temporary benchmark accuracy validation
+
+on:
+  push:
+    branches: [bench/accuracy-evidence-comparison-20261120]
+
+permissions:
+  contents: read
+
+jobs:
+  accuracy-validation:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Verify comparator fixtures
+        shell: powershell
+        run: |
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File harness/Test-Comparisons.ps1 -WorkFolder "$env:RUNNER_TEMP\compare-accuracy"
+          if ($LASTEXITCODE -ne 0) { throw 'Comparator fixtures failed' }
+      - name: Verify report fixtures
+        shell: powershell
+        run: |
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File harness/Test-Reports.ps1 -WorkFolder "$env:RUNNER_TEMP\report-accuracy"
+          if ($LASTEXITCODE -ne 0) { throw 'Report fixtures failed' }
+      - name: Confirm complete rendering collection and source hash protections
+        shell: powershell
+        run: |
+          $render = Get-Content harness/BenchDiagnostics.cs.txt -Raw
+          $compare = Get-Content harness/Compare-Matrices.ps1 -Raw
+          if ($render -notmatch 'if \(previous != 0\)' -or $render -match 'frames.Count < 8192') { throw 'Rendering remains truncated' }
+          foreach ($token in @('JarSha256','PlayerScriptSha256','JavaSha256','SourceHashes')) {
+            if (-not $compare.Contains($token)) { throw "Missing comparison source protection: $token" }
+          }
