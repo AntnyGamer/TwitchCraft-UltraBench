@@ -126,7 +126,7 @@ WHAT THE PLAYERS DO
 Real Mineflayer clients join the disposable Java server over 127.0.0.1:25597
 with offline benchmark names TCB_Player01 / TCB_Player02. Each player receives
 real world/chunk/entity packets, sends movement and keepalives, and follows a
-repeating 128-block square in creative flight, about 4 blocks/second at Y=320.
+repeating 128-block square in creative flight, about 4 blocks/second at Y=300.
 Players start 64 blocks apart and travel in different initial directions.
 All clients must remain at full health. Injury, death or loss of protection
 invalidates the case immediately. The automated kill command targets only
@@ -178,7 +178,7 @@ Profiles (requested view/simulation chunks): Minimum 2/2, LowResource 12/10,
 Normal 12/10, Maximum 32/32. Java maximum heap: 2/4/8/16 GiB, initial heap 2 GiB.
 Bots explicitly request 32 view chunks so the server profile supplies the cap;
 the library string "far" would otherwise cap clients at only 12. The corrected
-CreativeFlightSquare128-v4 scenario identifies the protected bundled simulator, and
+CreativeFlightSquare128-v5 scenario identifies the protected Y=300 bundled simulator, and
 reports group it by the exact Minecraft version.
 Minecraft may clamp requested distances. Three repetitions remain in the default
 heap matrix. Large heaps/profiles and two clients require substantial host RAM.
