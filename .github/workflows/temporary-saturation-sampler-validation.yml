@@ -1,0 +1,58 @@
+name: Temporary instrumented scheduler and monitoring verification
+on:
+  push:
+    branches: [bench/accuracy-evidence-comparison-20261120]
+permissions:
+  contents: read
+jobs:
+  validate-low-overhead:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          repository: AntnyGamer/TwitchCraft
+          path: twitchcraft-source
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify native Windows CPU and I/O counters
+        shell: powershell
+        run: |
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File harness/Test-ProcessCounters.ps1 -WorkFolder "$env:RUNNER_TEMP\counter-overhead"
+          if ($LASTEXITCODE -ne 0) { throw 'Native process sampling regression' }
+      - name: Check omitted Java-only auxiliary counters without losing CPU/memory
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $tokens=$null;$parse=$null
+          $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $env:GITHUB_WORKSPACE 'harness\TwitchCraftBench.ps1'),[ref]$tokens,[ref]$parse)
+          if($parse.Count -gt 0){throw 'Process monitor PowerShell syntax invalid'}
+          foreach($name in @('Get-ProcessById','Read-ProcessSample')){
+            $def=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true))
+            if($def.Count -ne 1){throw ('Missing function '+$name)}
+            . ([scriptblock]::Create($def[0].Extent.Text))
+          }
+          $script:History=@{};$script:NativeAvailable=$false;$script:Cores=[Environment]::ProcessorCount
+          $pidToRead=$PID
+          $birth=(Get-Process -Id $pidToRead).StartTime.ToUniversalTime().Ticks
+          $without=Read-ProcessSample $pidToRead 0 $birth -SkipAuxiliary
+          Start-Sleep -Milliseconds 50
+          $again=Read-ProcessSample $pidToRead 0.05 $birth -SkipAuxiliary
+          if($null -eq $without -or $null -eq $again){throw 'Java-style core process observations disappeared'}
+          if($null -eq $again.CpuCores -or $again.WorkingBytes -le 0 -or $again.PrivateBytes -le 0){throw 'Java-style CPU or memory observations missing'}
+          if($null -ne $again.Threads -or $null -ne $again.Handles -or $again.MainWindow -ne [IntPtr]::Zero){throw 'Unused Java auxiliary counters were still queried'}
+          $full=Read-ProcessSample $pidToRead 0.1 $birth
+          if($null -eq $full -or $null -eq $full.Threads -or $null -eq $full.Handles){throw 'TwitchCraft app auxiliary counters were lost'}
+      - name: Build instrumented TwitchCraft with saturation backoff
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $source=Join-Path $env:GITHUB_WORKSPACE 'twitchcraft-source'
+          $result=Join-Path $env:RUNNER_TEMP 'instrumented-overhead-build'
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File harness/Run-SyntheticBench.ps1 -Source $source -Suite Quick -BuildOnly -OutputFolder $result
+          if ($LASTEXITCODE -ne 0) { throw 'Instrumented TwitchCraft build failed' }
+          if(-not (Test-Path -LiteralPath (Join-Path $result 'app\TwitchCraft.exe'))){throw 'Instrumented executable missing'}
+          $text=Get-Content harness/BenchAutoHeap.cs.txt -Raw
+          if(-not $text.Contains('pendingWork.Count >= 16 && issued < commandGoal') -or
+             -not $text.Contains('nextCommand = console.Clock.Elapsed.TotalSeconds + .005;')){throw 'Saturated backlog guard not present'}
