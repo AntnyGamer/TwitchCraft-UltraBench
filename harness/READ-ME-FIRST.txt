@@ -77,15 +77,19 @@ REVIEWED-16
 
 REGISTERED COMMAND WORKLOAD
 ---------------------------
-Every automated Minecraft case uses a deterministic seven-command rotation:
-!night, !weather, !help, !playerlist, !tokens, !tokenleaderboard, !tokenrank.
+Every Minecraft case uses eight registered TwitchCraft commands:
+!night, !weather, !help, !playerlist, !tokens, !tokenleaderboard,
+!tokenrank and !johnny TCB_Player01. Every 64th request dispatches !johnny,
+spawning one persistent vindicator; the other slots rotate the first seven.
 !mob and !swarm are excluded. Offline IRC enters TwitchCraft's real parser,
 queue, and registered handlers. Paid commands execute token transactions and
 real Minecraft transport. The harness observes genuine handler success and
-token spending, and acknowledges a separate server-liveness query for each
-operation. !night also verifies Minecraft nighttime. The !weather handler
+token spending, and obtains an acknowledged verification probe after each
+handler. !night verifies nighttime; !johnny verifies that the live tagged
+vindicator count has increased. Other probes verify server liveness only.
+The !weather handler
 randomly chooses rain/thunder; its resulting weather is not independently
-verified. Outgoing Twitch replies and Twitch network latency are not tested.
+verified. Vindicator AI load is real. Outgoing Twitch replies and Twitch network latency are not tested.
 High-volume UI chat lines are synthetic. Handler-to-verification latency
 includes the command queue and probe. Game command rate limits and global
 cooldowns are disabled only in the isolated build for scheduled 1/2/8 cmd/s.
