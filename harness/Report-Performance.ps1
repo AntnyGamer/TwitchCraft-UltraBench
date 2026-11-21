@@ -104,6 +104,7 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
             continue
         }
         $a=Get-Content -Encoding UTF8 -LiteralPath $row.AuditPath -Raw | ConvertFrom-Json
+        $realHandler=Field $a 'RealCommandHandler'
         $s=Get-Content -Encoding UTF8 -LiteralPath (Join-Path $row.MonitorFolder 'summary.json') -Raw | ConvertFrom-Json
         if($null -ne $check -and $a.RequestedSeconds -ne $check.Seconds){
             throw 'Recorded duration differs from the planned measurement window.'
@@ -175,12 +176,12 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
         }
         Add-SchedulerDiagnostics $a
         $workloadOps=@()
-        if(($a.RealCommandHandler -and $a.GameplayCommand -eq 'Mixed') -or
+        if(($realHandler -and $a.GameplayCommand -eq 'Mixed') -or
             $a.ChatSpikeRecovery -or ($a.PhaseMode -eq 'FourPhase' -and -not $a.LocalIRCPath)){
             $workloadOps=@(Read-BenchJsonArray (Join-Path $caseDir 'operations.json') |
                 Where-Object {$_.Kind -in @('Workload','LocalIRC')})
         }
-        if($a.RealCommandHandler -and $a.GameplayCommand -eq 'Mixed'){
+        if($realHandler -and $a.GameplayCommand -eq 'Mixed'){
             $commandCounts=[System.Collections.Generic.Dictionary[string,int]]::new([StringComparer]::Ordinal)
             foreach($op in $workloadOps){
                 $name=[string]$op.Command
@@ -211,8 +212,8 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
                 $lines.Add('| '+$window.Phase+' | '+$window.Player+' | '+(F $window.FirstSeconds)+' | '+(F $window.LastSeconds)+' | '+$window.Deliveries+' |')
             }
         }
-        if($a.RealCommandHandler){$lines.Add('Offline IRC-to-handler completion P50 / P95 / P99 / max: '+(F $a.EndToEndMs.P50)+' / '+(F $a.EndToEndMs.P95)+' / '+(F $a.EndToEndMs.P99)+' / '+(F $a.EndToEndMs.Max)+' ms. Stages are preserved in operations.json. Eight genuine registered TwitchCraft handlers run, including !anvil placing an anvil every 64 commands. Each operation checks handler success and token spending across 32 viewers. !night independently verifies Minecraft nighttime; the shared heartbeat monitors server liveness without a redundant query after every other handler. The sound effect and transient anvil state are not independently proved. No Twitch network or outgoing chat delivery is measured.')}
-        if($a.RealCommandHandler){
+        if($realHandler){$lines.Add('Offline IRC-to-handler completion P50 / P95 / P99 / max: '+(F $a.EndToEndMs.P50)+' / '+(F $a.EndToEndMs.P95)+' / '+(F $a.EndToEndMs.P99)+' / '+(F $a.EndToEndMs.Max)+' ms. Stages are preserved in operations.json. Eight genuine registered TwitchCraft handlers run, including !anvil placing an anvil every 64 commands. Each operation checks handler success and token spending across 32 viewers. !night independently verifies Minecraft nighttime; the shared heartbeat monitors server liveness without a redundant query after every other handler. The sound effect and transient anvil state are not independently proved. No Twitch network or outgoing chat delivery is measured.')}
+        if($realHandler){
             $lines.Add('')
             $lines.Add('| IRC stage | P50 ms | P95 ms | P99 ms | Maximum ms |')
             $lines.Add('| --- | ---: | ---: | ---: | ---: |')
