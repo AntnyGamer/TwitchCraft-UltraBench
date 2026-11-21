@@ -25,7 +25,7 @@ The player expansion adds 149 cases to the original 248-case suite.
 
 Every automated Minecraft case contains real protocol clients connected to
 127.0.0.1:25597. Default cases use separate one-player and two-player conditions.
-Creative flight follows a 128-block square around Y=320, about 4 blocks/s.
+Creative flight follows a 128-block square around Y=300, about 4 blocks/s.
 The disposable server forces creative mode from login. Each client receives
 Resistance V before timing. On Minecraft 26.x the server must reject a one-point
 generic damage attempt against each client. Timed samples require full health,
