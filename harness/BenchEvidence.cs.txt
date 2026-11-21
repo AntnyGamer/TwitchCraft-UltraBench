@@ -103,6 +103,7 @@ internal sealed class BenchConsole
     {
         if (line.Contains("pausing", StringComparison.OrdinalIgnoreCase) || line.Contains("Server paused", StringComparison.OrdinalIgnoreCase))
             Interlocked.Increment(ref pauseLines);
+        if (!line.Contains("[tcb]", StringComparison.Ordinal)) return;
         Match m = Ack.Match(line);
         if (m.Success && int.TryParse(m.Groups["value"].Value, out int value) && pending.TryRemove(m.Groups["id"].Value, out var op))
         {
