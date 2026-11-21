@@ -221,6 +221,18 @@ function Read-Matrix([string]$Path) {
     $counterVersions = @{}
     $evidenceWarnings = @{}
     $matrixDirectory=Split-Path -Parent ([IO.Path]::GetFullPath($Path))
+    $sourceHashes=$null
+    if($kind -eq 'AutoHeap'){
+        $sourcePlanPath=Join-Path $matrixDirectory 'autoheap-plan.json'
+        if(-not (Test-Path -LiteralPath $sourcePlanPath -PathType Leaf)){throw 'AutoHeap comparison requires the original autoheap-plan.json.'}
+        $sourcePlan=Get-Content -Encoding UTF8 -LiteralPath $sourcePlanPath -Raw | ConvertFrom-Json
+        $sourceHashes=@{}
+        foreach($field in @('JarSha256','PlayerScriptSha256','JavaSha256')){
+            $value=[string]$sourcePlan.Source.$field
+            if($value -notmatch '^[A-Fa-f0-9]{64}$'){throw ('AutoHeap plan has an invalid or missing source hash: '+$field)}
+            $sourceHashes[$field]=$value.ToUpperInvariant()
+        }
+    }
     $guidedMinutes=0
     if($kind -eq 'Guided') {
         $guidedPlanFile=Join-Path $matrixDirectory 'guided-plan.json'
@@ -273,7 +285,7 @@ function Read-Matrix([string]$Path) {
     if ($caseIds.Count -eq 0) { throw ('Matrix contains no valid runs: '+$Path) }
     if($builds.Count -ne 1){throw ('Matrix combines different application builds. Split results by build before comparison: '+$Path)}
     if($counterVersions.Count -ne 1){throw ('Matrix mixes process counter rate versions. Split results by counter version before comparison: '+$Path)}
-    return [pscustomobject]@{ Kind=$kind;Groups=$groups;Valid=$caseIds.Count;Invalid=$invalid;RejectedEvidence=$rejectedEvidence;Path=[IO.Path]::GetFullPath($Path);Environments=@($environments.Keys | Sort-Object);ToolVersions=@($versions.Keys | Sort-Object);BuildFingerprint=@($builds.Keys)[0];CounterRateVersion=[int]@($counterVersions.Keys)[0];EvidenceWarnings=@($evidenceWarnings.Keys | Sort-Object) }
+    return [pscustomobject]@{ Kind=$kind;Groups=$groups;Valid=$caseIds.Count;Invalid=$invalid;RejectedEvidence=$rejectedEvidence;Path=[IO.Path]::GetFullPath($Path);Environments=@($environments.Keys | Sort-Object);ToolVersions=@($versions.Keys | Sort-Object);BuildFingerprint=@($builds.Keys)[0];CounterRateVersion=[int]@($counterVersions.Keys)[0];EvidenceWarnings=@($evidenceWarnings.Keys | Sort-Object);SourceHashes=$sourceHashes }
 }
 try {
     if (-not $BaselinePath) { $BaselinePath = Ask-Csv 'Baseline matrix CSV (older/build A)' }
@@ -281,6 +293,13 @@ try {
     $baseline = Read-Matrix $BaselinePath
     $candidate = Read-Matrix $CandidatePath
     if ($baseline.Kind -cne $candidate.Kind) { throw 'Do not compare a synthetic matrix with a guided Minecraft/Twitch matrix.' }
+    if ($baseline.Kind -eq 'AutoHeap'){
+        foreach($field in @('JarSha256','PlayerScriptSha256')){
+            if($baseline.SourceHashes[$field] -cne $candidate.SourceHashes[$field]){
+                throw ('AutoHeap source '+$field+' differs between runs; Minecraft server binaries or player workload scripts must match.')
+            }
+        }
+    }
     if ([string]::Equals($baseline.Path,$candidate.Path,[StringComparison]::OrdinalIgnoreCase)) { throw 'Choose two different result files.' }
     if ($OutputFolder) {
         if (Test-Path -LiteralPath $OutputFolder) { throw 'Output folder already exists; refusing to overwrite results.' }
@@ -306,7 +325,7 @@ try {
             [pscustomobject]@{Name='JVM heap used MiB';Field='HeapUsedMeanMB';Direction='Lower'},
             [pscustomobject]@{Name='Observed tick P95 ms';Field='TickP95Ms';Direction='Lower'},
             [pscustomobject]@{Name='TPS';Field='TpsMean';Direction='Higher'},
-            [pscustomobject]@{Name='Command acknowledgment P95 ms';Field='CommandP95Ms';Direction='Lower'},
+            [pscustomobject]@{Name='Registered command handler-completion P95 ms';Field='CommandP95Ms';Direction='Lower'},
             [pscustomobject]@{Name='WPF dispatcher probe timeout rate (%)';Field='DispatcherTimeoutRatePct';Direction='Lower'}
         )
     } else {
@@ -377,6 +396,16 @@ try {
     $lines.Add(('Candidate tool version(s): '+($candidate.ToolVersions -join ', ')))
     $lines.Add(('Baseline application build: '+$baseline.BuildFingerprint))
     $lines.Add(('Candidate application build: '+$candidate.BuildFingerprint))
+    if($baseline.Kind -eq 'AutoHeap'){
+        $lines.Add('Matching Minecraft server JAR SHA-256: '+$baseline.SourceHashes['JarSha256'])
+        $lines.Add('Matching player simulator SHA-256: '+$baseline.SourceHashes['PlayerScriptSha256'])
+        $lines.Add('Baseline Java executable SHA-256: '+$baseline.SourceHashes['JavaSha256'])
+        $lines.Add('Candidate Java executable SHA-256: '+$candidate.SourceHashes['JavaSha256'])
+        if($baseline.SourceHashes['JavaSha256'] -cne $candidate.SourceHashes['JavaSha256']){
+            $lines.Add('**CAUTION — Java executable binaries differ:** JVM performance changes may be due to the runtime, not TwitchCraft.')
+            Write-Warning 'Java executable hashes differ between runs. Do not attribute all performance changes to TwitchCraft.'
+        }
+    }
     $lines.Add(('Process counter rate versions: baseline '+$baseline.CounterRateVersion+', candidate '+$candidate.CounterRateVersion))
     if($baseline.CounterRateVersion -eq 1 -or $candidate.CounterRateVersion -eq 1){
         $lines.Add('**Legacy sample precision:** Version 1 process CPU/I/O sample rates were rounded to whole numbers. Whole-run time-weighted CPU uses unrounded cumulative counters; sampled/phase CPU and I/O have lower precision.')
@@ -398,7 +427,7 @@ try {
     if ($baseline.Kind -eq 'Synthetic') {
         $lines.Add('CPU values are whole-run time-weighted one-core percentages. Diagnostic throughput only compares the SAME scenario; different diagnostic workloads have different units of work.')
     } elseif($baseline.Kind -eq 'AutoHeap') {
-        $lines.Add('Automated Java comparisons require in-JVM identity, heap/CPU cross-checks, Minecraft success acknowledgments, ticking evidence and effective settings. JMX percentiles describe observed ring slots. Synthetic local IRC and console-only workloads have separate comparison keys.')
+        $lines.Add('Automated Java comparisons require in-JVM identity, heap/CPU cross-checks, Minecraft success acknowledgments, ticking evidence and effective settings. JMX percentiles describe observed ring slots. Focused local-IRC and regular registered-handler scenarios have separate comparison keys.')
     } else {
         $lines.Add('Guided CPU fields are means of sampled one-core CPU percentages, not time-weighted averages. Java memory is resident working set, not configured -Xmx heap.')
     }
