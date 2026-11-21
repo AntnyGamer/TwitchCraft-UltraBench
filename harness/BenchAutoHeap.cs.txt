@@ -170,6 +170,10 @@ public partial class TwitchCraft
         bool runRegisteredSmoke = Env("TCB_REGISTERED_COMMAND_SMOKE") == "1";
         string retentionOverride = Env("TCB_TWITCH_LOG_LINES");
         object? registeredCommandSmoke = null;
+        int initialGameplayTokens = 0;
+        int? finalGameplayTokens = null;
+        int gameplayCommandCost = 0;
+        string daytimeQuery = "";
         int chat=0, missedDeadlines=0, missedChatDeadlines=0, maxBacklog=0, failures=0, javaPid=0;
         long javaTicks=0, startEpochMs=0, endEpochMs=0;
         long measureStartTimestamp=0;
@@ -218,13 +222,10 @@ public partial class TwitchCraft
                 throw new InvalidDataException("Invalid benchmark plan.");
             var config=Newtonsoft.Json.JsonConvert.DeserializeObject<TwitchCraftConfig>(File.ReadAllText(Env("TCB_HEAP_CONFIG")))
                 ?? throw new InvalidDataException("Missing isolated server config.");
-            // Only the separately requested local-path experiment removes rate
-            // policy limits. The four matrix profiles remain exactly intact.
-            if (localPath)
-            {
-                settings.ViewerCommandLimitPerMinute=0; settings.ChannelCommandLimitPerMinute=0;
-                settings.GlobalGameCommandCooldownEnabled=false;
-            }
+            // All scenarios use real handlers. Suppress policy throttling in
+            // this isolated copy to measure processing at the scheduled rate.
+            settings.ViewerCommandLimitPerMinute=0; settings.ChannelCommandLimitPerMinute=0;
+            settings.GlobalGameCommandCooldownEnabled=false;
             if(playerCount<1 || playerCount>8) throw new InvalidDataException("Invalid live player count.");
             settings.MultiplayerEnabled=true; settings.RequireOnlineMode=false; settings.WhitelistEnabled=false;
             config.Server.MaxPlayers=Math.Max(2,playerCount);
@@ -289,11 +290,13 @@ public partial class TwitchCraft
                 throw new InvalidDataException("Minecraft's effective-settings report lacks usable view and simulation distances.");
             File.WriteAllText(Path.Combine(Path.GetDirectoryName(auditPath)!,"effective-server.properties.txt"),effectiveReport);
             effectiveSource="Minecraft debug report (runtime properties; chunk residency separately checked)";
-            if (localPath) Runtime.BenchEnableLocalPath();
             players=new BenchPlayers(console,Path.GetDirectoryName(auditPath)!,playerCount,Env("TCB_JVM_NONCE"));
             await players.StartAsync(config.Server.MinecraftVersion,seconds,phases,cts.Token);
             if (runRegisteredSmoke)
                 registeredCommandSmoke = await Runtime.BenchRegisteredCommandSmokeAsync(cts.Token);
+            initialGameplayTokens = Runtime.BenchPrepareGameplayWorkload(expected);
+            gameplayCommandCost = Runtime.BenchGameplayCommandCost;
+            daytimeQuery = Runtime.BenchDaytimeQuery;
             // Same seed, world type and warmup for every heap/profile case.
             await Task.Delay(5000);
             BenchStats.AtomicJson(readyPath,new { JavaPid=javaPid,JavaStartUtcTicks=javaTicks,HeapGB=heap });
@@ -372,12 +375,7 @@ public partial class TwitchCraft
                         double late=console.Clock.Elapsed.TotalMilliseconds-due*1000;
                         maxLatenessMs=Math.Max(maxLatenessMs,late);
                         if (late>250) { missedDeadlines++; firstCommandMissAtMs ??= due * 1000 + late; }
-                        string command=(issued%5) switch {
-                            0=>"time set day",1=>"weather clear",
-                            2=>"execute in minecraft:overworld run summon minecraft:zombie 0 80 0 {Tags:[\"tcb\"],NoAI:1b,PersistenceRequired:1b}",
-                            3=>"kill @e[type=minecraft:zombie,tag=tcb]",_=>"list"
-                        };
-                        var task=localPath ? Runtime.BenchLocalIRCAsync(due,cts.Token) : console.ExecuteAsync(command,"Workload",due,cts.Token);
+                        var task=Runtime.BenchLocalIRCAsync(due,cts.Token,localPath);
                         work.Add(task);
                         pendingWork.Add(task);
                         issued++;
@@ -414,8 +412,10 @@ public partial class TwitchCraft
             await heartbeatTask;
             await playerProbes;
             await Task.WhenAll(work).WaitAsync(TimeSpan.FromSeconds(6));
-            if (work.Count!=expected || work.Any(task=>task.Result.Status!="Executed") || chat!=expectedChat)
-                throw new InvalidDataException("Scheduled workload was missing, rejected, failed or unacknowledged.");
+            finalGameplayTokens = Runtime.Tokens.GetBalance("benchviewer");
+            if (work.Count!=expected || work.Any(task=>task.Result.Status!="Executed") || chat!=expectedChat ||
+                initialGameplayTokens-finalGameplayTokens != expected*gameplayCommandCost)
+                throw new InvalidDataException("Registered commands were missing, rejected, unverified or incorrectly charged.");
             if (missedDeadlines>0 || missedChatDeadlines>0 || console.PauseLines>0) throw new InvalidDataException("Missed workload deadlines or server pause detected.");
             // Leave both processes alive while the monitor completes its final sample.
             await Task.Delay(5000);
@@ -467,6 +467,8 @@ public partial class TwitchCraft
                     EffectiveViewDistance=effectiveView,EffectiveSimulationDistance=effectiveSimulation,EffectiveSettingsSource=effectiveSource,
                     RequestedLowResourceMode=settings.LowResourceModeEnabled,RequestedMinHeapGB=2,
                     EffectiveTwitchLogLines=Runtime.MaxVisibleTwitchLogLines, RegisteredCommandSmoke=registeredCommandSmoke,
+                    RealCommandHandler=true,GameplayCommand="!night",GameplayCommandCost=gameplayCommandCost,
+                    InitialGameplayTokens=initialGameplayTokens,FinalGameplayTokens=finalGameplayTokens,DaytimeQuery=daytimeQuery,
                     PhaseMode=phases?"FourPhase":"Fixed",ExpectedConsoleCommands=expected,ExpectedSyntheticChatLines=expectedChat,
                     JavaPid=javaPid,JavaStartUtcTicks=javaTicks,ServerReady=ready,StartupPropertiesVerified=propertiesVerified,ForcedChunkVerified=forceLoaded,
                     RequestedSeconds=seconds,ActualSeconds=actualSeconds,MeasureStartEpochMs=startEpochMs,MeasureEndEpochMs=endEpochMs,
@@ -496,9 +498,7 @@ public partial class TwitchCraft
                         FirstCommandMissAtMs=firstCommandMissAtMs, FirstChatMissAtMs=firstChatMissAtMs },
                     StartupMs=startupMs,ShutdownMs=shutdownMs,ShutdownGraceful=Runtime.BenchShutdownGraceful,JavaExitCode=Runtime.BenchJavaExitCode,
                     LocalIRCPath=localPath,RenderingFrameTimeMeasured=false,ConnectedPlayer=true,ChatSpikeRecovery=spike,
-                    WorkloadSource=spike?"Variable-rate synthetic local IRC parse, command queue/dispatcher, benchmark handler and acknowledged Minecraft console + live simulated players; no Twitch network":
-                        localPath?"Synthetic local IRC parse, real command queue/dispatcher, benchmark handler and acknowledged Minecraft console; no Twitch network":
-                        "Acknowledged Minecraft console commands + synthetic Twitch UI + connected simulated players",
+                    WorkloadSource="Offline IRC through registered !night handler, paid tokens, Minecraft transport and acknowledged server-state checks; synthetic UI chat and connected players; no Twitch network",
                     PlayerWorkloadSource="Real offline-authenticated loopback players; creative flight at altitude 320 on a 128-block square; stationary during four-phase idle/recovery. Console position probes verify server-observed movement. No combat, mining or rendering.",
                     Error=error
                 });
