@@ -53,12 +53,18 @@ public sealed partial class MainHandler
             ServerVerifiedMs = serverVerifiedMs, DaytimeTicks = daytime.Result, TokensCharged = startingBalance - balance };
     }
     private const string BenchViewer = "benchviewer";
+    internal const int BenchMobInterval = 64;
     internal static readonly string[] BenchCommandMix =
-        ["!night", "!weather", "!help", "!playerlist", "!tokens", "!tokenleaderboard", "!tokenrank"];
+        ["!night", "!weather", "!help", "!playerlist", "!tokens", "!tokenleaderboard", "!tokenrank", "!johnny"];
 
-    internal static string BenchCommandAt(int index) => BenchCommandMix[index % BenchCommandMix.Length];
+    // One persistent, invulnerable vindicator per 64 requests avoids mob
+    // accumulation overwhelming the unrelated handler/queue measurements.
+    internal static string BenchCommandAt(int index) => index % BenchMobInterval == BenchMobInterval - 1
+        ? "!johnny" : BenchCommandMix[index % (BenchCommandMix.Length - 1)];
     internal int BenchNightCost => Commands.ScaleCost(15, 1);
     internal int BenchWeatherCost => Commands.ScaleCost(10, 1);
+    internal int BenchJohnnyCost => Commands.ScaleCost(40, 1);
+    internal const string BenchJohnnyCountQuery = "execute if entity @e[type=minecraft:vindicator,tag=tc_johnny]";
     internal string BenchDaytimeQuery => _minecraftVersionInfo?.DataPackFormatMajor >= 101
         ? "time query minecraft:day" : "time query daytime";
 
@@ -66,6 +72,7 @@ public sealed partial class MainHandler
     {
         "!night" => BenchNightCost,
         "!weather" => BenchWeatherCost,
+        "!johnny" => BenchJohnnyCost,
         _ => 0
     };
 
@@ -79,7 +86,7 @@ public sealed partial class MainHandler
 
     internal int BenchPrepareGameplayWorkload(int expectedSpend)
     {
-        if (BenchNightCost <= 0 || BenchWeatherCost <= 0)
+        if (BenchNightCost <= 0 || BenchWeatherCost <= 0 || BenchJohnnyCost <= 0)
             throw new InvalidDataException("Real gameplay command prices must be positive.");
         int grant = checked(expectedSpend + 100);
         if (Tokens.Award(BenchViewer, grant) != grant)
@@ -108,7 +115,8 @@ public sealed partial class MainHandler
         // command, token transaction (when paid) and Minecraft transport (when used).
         var message = new IRCMessage();
         string frame = "@mod=1;id=" + op.ID +
-            " :benchviewer!benchviewer@localhost PRIVMSG #ultrabench :" + command;
+            " :benchviewer!benchviewer@localhost PRIVMSG #ultrabench :" +
+            (command == "!johnny" ? "!johnny TCB_Player01" : command);
         op.ReceivedMs = console.Clock.Elapsed.TotalMilliseconds;
         if (!message.TryParse(frame) || message.Command != "PRIVMSG" ||
             !ParsedCommand.TryMatchPrefix(message.Trailing, CommandPrefix, SecondaryCommandPrefix, out string prefix) ||
@@ -132,15 +140,19 @@ public sealed partial class MainHandler
                     return;
                 }
 
-                // Independently confirm Minecraft time after !night. For other
-                // handlers this query establishes server liveness, NOT weather
-                // or chat reply delivery (no Twitch socket is connected).
-                var check = await console.ExecuteAsync(BenchDaytimeQuery, "Verification", due, token, true).ConfigureAwait(false);
+                // Independent Minecraft checks: nighttime for !night, increasing
+                // live tagged-vindicator count for !johnny, and server liveness
+                // for the other handlers. No outgoing Twitch socket is used.
+                string query = command == "!johnny" ? BenchJohnnyCountQuery : BenchDaytimeQuery;
+                var check = await console.ExecuteAsync(query, "Verification", due, token, true).ConfigureAwait(false);
                 op.VerificationId = check.ID;
                 op.WrittenMs = check.WrittenMs;
                 op.AckMs = check.AckMs;
-                op.Result = check.Status == "Executed" && check.Result is >= 0 and < 24000 &&
-                    (command != "!night" || check.Result is >= 13000 and < 14000) ? 1 : 0;
+                int expectedVindicatorCount = (commandIndex + 1) / BenchMobInterval;
+                op.Result = check.Status == "Executed" && (
+                    command == "!johnny" ? check.Result == expectedVindicatorCount :
+                    check.Result is >= 0 and < 24000 &&
+                    (command != "!night" || check.Result is >= 13000 and < 14000)) ? 1 : 0;
                 op.Status = op.Result == 1 ? "Executed" : "Failed";
             }
             finally
