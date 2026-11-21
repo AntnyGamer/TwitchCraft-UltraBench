@@ -1,0 +1,30 @@
+name: Temporary performance optimization verification
+on:
+  push:
+    branches: [bench/accurate-command-load-and-viewers]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: AntnyGamer/TwitchCraft
+          path: TwitchCraft-checkout
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Compile instrumented TwitchCraft
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\harness\Run-SyntheticBench.ps1 -Source .\TwitchCraft-checkout -OutputFolder (Join-Path $env:RUNNER_TEMP 'ultrabench-optimizations') -BuildOnly
+          if ($LASTEXITCODE -ne 0) { throw "Instrumented build failed." }
+      - name: Validate player evidence fixtures
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\harness\Test-Players.ps1
+          if ($LASTEXITCODE -ne 0) { throw "Player fixtures failed." }
