@@ -149,8 +149,8 @@ public sealed partial class MainHandler
             try
             {
                 op.DispatchedMs = console.Clock.Elapsed.TotalMilliseconds;
-                op.SubmittedMs = console.Clock.Elapsed.TotalMilliseconds;
                 int before = Tokens.GetBalance(viewer);
+                op.SubmittedMs = console.Clock.Elapsed.TotalMilliseconds;
                 await DispatchAsync(message.Trailing, prefix, message.SenderLogin, true, token).ConfigureAwait(false);
                 op.HandlerCompletedMs = console.Clock.Elapsed.TotalMilliseconds;
                 // A handler-completion timestamp is not a Minecraft acknowledgment.
