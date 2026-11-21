@@ -533,10 +533,10 @@ function Test-BenchHeapEvidence([string]$CaseDir,[string]$MonitorDir) {
         $events=@(Read-BenchJsonLines (Join-Path $CaseDir 'jvm-events.jsonl'))
         $during=@($events | Where-Object {$_.EpochMs -ge $a.MeasureStartEpochMs -and $_.EpochMs -le $a.MeasureEndEpochMs})
         $os=@(Import-Csv -LiteralPath (Join-Path $MonitorDir 'samples.csv'))
-        $registeredMix=@('!night','!weather','!help','!playerlist','!tokens','!tokenleaderboard','!tokenrank','!johnny')
+        $registeredMix=@('!night','!weather','!help','!playerlist','!tokens','!tokenleaderboard','!tokenrank','!anvil')
         if($a.SchemaVersion -ne 5 -or $a.RealCommandHandler -ne $true -or $a.GameplayCommand -cne 'Mixed' -or
-            $a.GameplayNightCost -le 0 -or $a.GameplayWeatherCost -le 0 -or $a.GameplayJohnnyCost -le 0 -or
-            $a.MobInterval -ne 64 -or $a.MobCountQuery -cne 'execute if entity @e[type=minecraft:vindicator,tag=tc_johnny]' -or
+            $a.GameplayNightCost -le 0 -or $a.GameplayWeatherCost -le 0 -or $a.GameplayAnvilCost -le 0 -or
+            $a.AnvilInterval -ne 64 -or
             $a.DaytimeQuery -cnotin @('time query daytime','time query minecraft:day') -or
             @($a.CommandMix).Count -ne $registeredMix.Count){
             throw 'Only the documented real mixed-command workload is accepted; start a fresh run.'
@@ -594,7 +594,7 @@ function Test-BenchHeapEvidence([string]$CaseDir,[string]$MonitorDir) {
         foreach($verify in $verificationOps){
             if([string]$verify.ID -cnotmatch '^tcb[1-9][0-9]*$' -or $verificationById.ContainsKey([string]$verify.ID)){$badProcessing++}
             $verificationById[[string]$verify.ID]=$verify
-            if($verify.TimeBasis -cne 'Measured' -or $verify.Command -cnotin @($a.DaytimeQuery,$a.MobCountQuery) -or $verify.Status -cne 'Executed' -or
+            if($verify.TimeBasis -cne 'Measured' -or $verify.Command -cne $a.DaytimeQuery -or $verify.Status -cne 'Executed' -or
                 (Get-BenchFiniteNumber $verify.Result 'server verification') -lt 0 -or $verify.Result -ge 24000 -or
                 (Get-BenchFiniteNumber $verify.SubmittedMs 'verification submitted') -gt (Get-BenchFiniteNumber $verify.WrittenMs 'verification written') -or
                 (Get-BenchFiniteNumber $verify.WrittenMs 'verification written') -gt (Get-BenchFiniteNumber $verify.AckMs 'verification ack') -or
@@ -618,8 +618,8 @@ function Test-BenchHeapEvidence([string]$CaseDir,[string]$MonitorDir) {
             $ack=Get-BenchFiniteNumber $op.AckMs 'command acknowledgment time'
             $latency=Get-BenchFiniteNumber $op.LatencyMs 'command latency'
             $expectedKind=if($a.LocalIRCPath){'LocalIRC'}else{'Workload'}
-            $expectedCommand=if($index%$a.MobInterval -eq ($a.MobInterval-1)){'!johnny'}else{$registeredMix[$index%($registeredMix.Count-1)]}
-            $expectedCharge=if($expectedCommand -ceq '!night'){$a.GameplayNightCost}elseif($expectedCommand -ceq '!weather'){$a.GameplayWeatherCost}elseif($expectedCommand -ceq '!johnny'){$a.GameplayJohnnyCost}else{0}
+            $expectedCommand=if($index%$a.AnvilInterval -eq ($a.AnvilInterval-1)){'!anvil'}else{$registeredMix[$index%($registeredMix.Count-1)]}
+            $expectedCharge=if($expectedCommand -ceq '!night'){$a.GameplayNightCost}elseif($expectedCommand -ceq '!weather'){$a.GameplayWeatherCost}elseif($expectedCommand -ceq '!anvil'){$a.GameplayAnvilCost}else{0}
             $expectedTokenSpend+=$expectedCharge
             if($op.TimeBasis -cne 'Measured' -or $op.Kind -cne $expectedKind -or $op.Command -cne $expectedCommand -or
                 $op.HandlerSucceeded -isnot [bool] -or $op.HandlerSucceeded -ne $true -or
@@ -633,14 +633,10 @@ function Test-BenchHeapEvidence([string]$CaseDir,[string]$MonitorDir) {
             else {
                 $linkedVerification[$verificationId]=$true
                 $verification=$verificationById[$verificationId]
-                $expectedQuery=if($expectedCommand -ceq '!johnny'){$a.MobCountQuery}else{$a.DaytimeQuery}
-                $expectedMobCount=[int][Math]::Floor(($index+1)/$a.MobInterval)
                 if($written -ne (Get-BenchFiniteNumber $verification.WrittenMs 'verification written') -or
                     $ack -ne (Get-BenchFiniteNumber $verification.AckMs 'verification ack') -or
-                    $verification.Command -cne $expectedQuery -or
                     (Get-BenchFiniteNumber $op.TokensCharged 'paid tokens') -ne $expectedCharge -or
-                    ($expectedCommand -ceq '!night' -and ($verification.Result -lt 13000 -or $verification.Result -ge 14000)) -or
-                    ($expectedCommand -ceq '!johnny' -and $verification.Result -ne $expectedMobCount)){$badProcessing++}
+                    ($expectedCommand -ceq '!night' -and ($verification.Result -lt 13000 -or $verification.Result -ge 14000))){$badProcessing++}
             }
             if($a.RealCommandHandler){
                 $stages=@($attempt,(Get-BenchFiniteNumber $op.ReceivedMs 'IRC receive time'),(Get-BenchFiniteNumber $op.ParsedMs 'IRC parse time'),(Get-BenchFiniteNumber $op.QueuedMs 'IRC queue time'),(Get-BenchFiniteNumber $op.DispatchedMs 'IRC dispatch time'),$submitted,$ack)
