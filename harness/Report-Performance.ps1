@@ -175,18 +175,28 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
             $lines.Add('Simulated IRC '+$smoke.Command+' used the registered handler. Frame-to-handler-completion '+(F $smoke.DispatchCompletedMs)+' ms; frame-to-Minecraft verification '+(F $smoke.ServerVerifiedMs)+' ms; tokens charged '+$smoke.TokensCharged+'. This single pre-measurement check excludes Twitch network traffic.')
         }
         Add-SchedulerDiagnostics $a
+        $needsWorkloadTrace=$a.ChatSpikeRecovery -or ($a.PhaseMode -eq 'FourPhase' -and -not $a.LocalIRCPath)
         $workloadOps=@()
-        if(($realHandler -and $a.GameplayCommand -eq 'Mixed') -or
-            $a.ChatSpikeRecovery -or ($a.PhaseMode -eq 'FourPhase' -and -not $a.LocalIRCPath)){
+        if($needsWorkloadTrace){
             $workloadOps=@(Read-BenchJsonArray (Join-Path $caseDir 'operations.json') |
                 Where-Object {$_.Kind -in @('Workload','LocalIRC')})
         }
         if($realHandler -and $a.GameplayCommand -eq 'Mixed'){
             $commandCounts=[System.Collections.Generic.Dictionary[string,int]]::new([StringComparer]::Ordinal)
-            foreach($op in $workloadOps){
-                $name=[string]$op.Command
-                if($commandCounts.ContainsKey($name)){$commandCounts[$name]++}
-                else{$commandCounts[$name]=1}
+            if($needsWorkloadTrace){
+                foreach($op in $workloadOps){
+                    $name=[string]$op.Command
+                    if($commandCounts.ContainsKey($name)){$commandCounts[$name]++}
+                    else{$commandCounts[$name]=1}
+                }
+            } else {
+                // The independent validator proved the complete command sequence.
+                // A fixed-rate report does not need to reparse operations.json.
+                for($i=0;$i -lt [int]$a.ScheduledCommands;$i++){
+                    $name=if($i%$a.AnvilInterval -eq ($a.AnvilInterval-1)){'!anvil'}else{[string]$a.CommandMix[$i%($a.CommandMix.Count-1)]}
+                    if($commandCounts.ContainsKey($name)){$commandCounts[$name]++}
+                    else{$commandCounts[$name]=1}
+                }
             }
             $parts=@(foreach($command in @($a.CommandMix)){
                 $count=if($commandCounts.ContainsKey([string]$command)){$commandCounts[[string]$command]}else{0}
@@ -222,6 +232,9 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
         }
         $lines.Add('')
         $lines.Add('Requested view/simulation: '+$a.RequestedViewDistance+'/'+$a.RequestedSimulationDistance+'; effective runtime properties: '+$a.EffectiveViewDistance+'/'+$a.EffectiveSimulationDistance+'. '+$a.EffectiveSettingsSource+'. '+$m.TickMethod)
+        if($a.PSObject.Properties.Name -contains 'ProfilerStoppedEarly'){
+            $lines.Add('Pre-measurement Minecraft profiler early stop acknowledged: '+[string]([bool]$a.ProfilerStoppedEarly)+'.')
+        }
         if($a.ChatSpikeRecovery){
             # These 30s baseline/peak/recovery intervals repeat four times.
             # Classification uses the originally SCHEDULED time, not late delivery.
