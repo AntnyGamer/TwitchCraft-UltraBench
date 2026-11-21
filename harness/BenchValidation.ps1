@@ -377,7 +377,9 @@ function Get-BenchDistribution($Values) {
     }
     if ($v.Count -eq 0) {return [pscustomobject]@{Count=0;Mean=$null;P50=$null;P95=$null;P99=$null;Max=$null}}
     $v.Sort()
-    return [pscustomobject]@{Count=$v.Count;Mean=($v | Measure-Object -Average).Average;P50=$v[[Math]::Max(0,[int][Math]::Ceiling($v.Count*.5)-1)];P95=$v[[Math]::Max(0,[int][Math]::Ceiling($v.Count*.95)-1)];P99=$v[[Math]::Max(0,[int][Math]::Ceiling($v.Count*.99)-1)];Max=$v[-1]}
+    $sum=0.0
+    foreach($number in $v){$sum+=$number}
+    return [pscustomobject]@{Count=$v.Count;Mean=($sum/$v.Count);P50=$v[[Math]::Max(0,[int][Math]::Ceiling($v.Count*.5)-1)];P95=$v[[Math]::Max(0,[int][Math]::Ceiling($v.Count*.95)-1)];P99=$v[[Math]::Max(0,[int][Math]::Ceiling($v.Count*.99)-1)];Max=$v[-1]}
 }
 
 function Get-BenchFiniteNumber($Value,[string]$Name) {
