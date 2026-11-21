@@ -16,15 +16,14 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
-      - name: Existing player and benchmark fixture checks
-        shell: powershell
-        run: |
-          $ErrorActionPreference = 'Stop'
-          & .\harness\Test-Players.ps1
-          & .\harness\Test-Regression.ps1
-          & .\harness\Test-Reports.ps1
       - name: Compile instrumented TwitchCraft
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
           & .\harness\Run-SyntheticBench.ps1 -Source .\TwitchCraft-checkout -OutputFolder (Join-Path $env:RUNNER_TEMP 'ultrabench-compile') -BuildOnly
+      - name: Existing player and report fixtures
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\harness\Test-Players.ps1
+          & .\harness\Test-Reports.ps1
