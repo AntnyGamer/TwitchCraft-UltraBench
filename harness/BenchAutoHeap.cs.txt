@@ -172,6 +172,9 @@ public partial class TwitchCraft
         object? registeredCommandSmoke = null;
         int initialGameplayTokens = 0;
         int? finalGameplayTokens = null;
+        int[] initialViewerBalances = Array.Empty<int>();
+        int[]? finalViewerBalances = null;
+        int[] expectedViewerSpend = Array.Empty<int>();
         int gameplayNightCost = 0, gameplayTrollCost = 0, gameplayAnvilCost = 0, expectedGameplayTokenSpend = 0;
         string daytimeQuery = "";
         int chat=0, missedDeadlines=0, missedChatDeadlines=0, maxBacklog=0, failures=0, javaPid=0;
@@ -297,8 +300,11 @@ public partial class TwitchCraft
             gameplayNightCost = Runtime.BenchNightCost;
             gameplayTrollCost = Runtime.BenchTrollCost;
             gameplayAnvilCost = Runtime.BenchAnvilCost;
-            expectedGameplayTokenSpend = Runtime.BenchExpectedTokenSpend(expected);
-            initialGameplayTokens = Runtime.BenchPrepareGameplayWorkload(expected);
+            var funding = Runtime.BenchPrepareGameplayWorkload(expected);
+            initialGameplayTokens = funding.Total;
+            initialViewerBalances = funding.Initial;
+            expectedViewerSpend = funding.ExpectedSpend;
+            expectedGameplayTokenSpend = expectedViewerSpend.Sum();
             daytimeQuery = Runtime.BenchDaytimeQuery;
             // Same seed, world type and warmup for every heap/profile case.
             await Task.Delay(5000);
@@ -401,6 +407,9 @@ public partial class TwitchCraft
                     if (heartbeatTask.IsFaulted) heartbeatTask.GetAwaiter().GetResult();
                     if (playerProbes.IsFaulted) playerProbes.GetAwaiter().GetResult();
                     double nextCommand=issued<expected?(spike?BenchSpike.Due(issued,false):BenchSchedule.Due(issued,rate,phases,false)):seconds;
+                    // An overdue command with all slots occupied must not trigger 0.1 ms timer wakeups.
+                    if (pendingWork.Count >= 16 && issued < commandGoal)
+                        nextCommand = console.Clock.Elapsed.TotalSeconds + .005;
                     double nextChat=chat<expectedChat?(spike?BenchSpike.Due(chat,true):BenchSchedule.Due(chat,chatRate,phases,true)):seconds;
                     pacer.Wait((Math.Min(nextCommand,nextChat)-console.Clock.Elapsed.TotalSeconds)*1000,cts.Token);
                 }
@@ -415,10 +424,14 @@ public partial class TwitchCraft
             await heartbeatTask;
             await playerProbes;
             await Task.WhenAll(work).WaitAsync(TimeSpan.FromSeconds(6));
-            finalGameplayTokens = Runtime.BenchTotalGameplayTokens();
+            finalViewerBalances = Runtime.BenchGameplayViewerBalances();
+            finalGameplayTokens = finalViewerBalances.Sum();
             if (work.Count!=expected || work.Any(task=>task.Result.Status!="Executed") || chat!=expectedChat ||
                 initialGameplayTokens-finalGameplayTokens != expectedGameplayTokenSpend)
                 throw new InvalidDataException("Registered commands were missing, rejected, unverified or incorrectly charged.");
+            for (int i = 0; i < initialViewerBalances.Length; i++)
+                if (initialViewerBalances[i] - finalViewerBalances[i] != expectedViewerSpend[i])
+                    throw new InvalidDataException("Actual token balance disagreed with payment evidence for viewer " + (i + 1));
             if (missedDeadlines>0 || missedChatDeadlines>0 || console.PauseLines>0) throw new InvalidDataException("Missed workload deadlines or server pause detected.");
             // Leave both processes alive while the monitor completes its final sample.
             await Task.Delay(5000);
@@ -478,6 +491,8 @@ public partial class TwitchCraft
                     AnvilInterval=MainHandler.BenchAnvilInterval,
                     ExpectedGameplayTokenSpend=expectedGameplayTokenSpend,
                     InitialGameplayTokens=initialGameplayTokens,FinalGameplayTokens=finalGameplayTokens,DaytimeQuery=daytimeQuery,
+                    ChargeObservationMethod="PaidCommitObserver-v1",InitialViewerBalances=initialViewerBalances,
+                    FinalViewerBalances=finalViewerBalances,
                     PhaseMode=phases?"FourPhase":"Fixed",ExpectedConsoleCommands=expected,ExpectedSyntheticChatLines=expectedChat,
                     JavaPid=javaPid,JavaStartUtcTicks=javaTicks,ServerReady=ready,StartupPropertiesVerified=propertiesVerified,ForcedChunkVerified=forceLoaded,
                     RequestedSeconds=seconds,ActualSeconds=actualSeconds,MeasureStartEpochMs=startEpochMs,MeasureEndEpochMs=endEpochMs,

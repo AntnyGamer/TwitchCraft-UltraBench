@@ -604,6 +604,10 @@ function Test-BenchHeapEvidence([string]$CaseDir,[string]$MonitorDir) {
         $linkedVerification=@{}
         $expectedVerifications=0
         $expectedTokenSpend=0
+        $expectedPerViewer=[int[]]::new([int]$a.BenchmarkViewerCount)
+        $chargeMethod=if($a.PSObject.Properties.Name -contains 'ChargeObservationMethod'){[string]$a.ChargeObservationMethod}else{''}
+        $paidObserver=$chargeMethod -ceq 'PaidCommitObserver-v1'
+        if($chargeMethod -and -not $paidObserver){throw 'Unknown token-charge measurement method.'}
         for($index=0;$index -lt $ops.Count;$index++) {
             $op=$ops[$index]
             if([string]$op.ID -cnotmatch '^tcb[1-9][0-9]*$' -or $unique.ContainsKey([string]$op.ID)){$badDelivery++};$unique[[string]$op.ID]=$true
@@ -624,6 +628,8 @@ function Test-BenchHeapEvidence([string]$CaseDir,[string]$MonitorDir) {
             $expectedCharge=if($expectedCommand -ceq '!night'){$a.GameplayNightCost}elseif($expectedCommand -ceq '!troll'){$a.GameplayTrollCost}elseif($expectedCommand -ceq '!anvil'){$a.GameplayAnvilCost}else{0}
             $expectedViewer='benchviewer'+(($index%$a.BenchmarkViewerCount)+1).ToString('00')
             $expectedTokenSpend+=$expectedCharge
+            $expectedPerViewer[$index%$a.BenchmarkViewerCount]+=$expectedCharge
+            if($paidObserver -and $op.TokenChargeEvents -ne $(if($expectedCharge -gt 0){1}else{0})){$badProcessing++}
             if($op.TimeBasis -cne 'Measured' -or $op.Kind -cne $expectedKind -or $op.Command -cne $expectedCommand -or
                 $op.Viewer -cne $expectedViewer -or $op.HandlerSucceeded -isnot [bool] -or $op.HandlerSucceeded -ne $true -or
                 [Math]::Abs($scheduled-$due) -gt .001 -or $attempt -lt $due-.001 -or $submitted -lt $attempt -or
@@ -659,6 +665,21 @@ function Test-BenchHeapEvidence([string]$CaseDir,[string]$MonitorDir) {
             $a.ExpectedGameplayTokenSpend -ne $expectedTokenSpend -or
             (Get-BenchFiniteNumber $a.InitialGameplayTokens 'initial gameplay tokens') -
             (Get-BenchFiniteNumber $a.FinalGameplayTokens 'final gameplay tokens') -ne $expectedTokenSpend){$badProcessing++}
+        if($paidObserver){
+            $initialViewer=@($a.InitialViewerBalances)
+            $finalViewer=@($a.FinalViewerBalances)
+            if($initialViewer.Count -ne $a.BenchmarkViewerCount -or $finalViewer.Count -ne $a.BenchmarkViewerCount){
+                throw 'Native observer lacks complete per-viewer token evidence.'
+            }
+            $startTotal=0.0;$endTotal=0.0
+            for($viewerIndex=0;$viewerIndex -lt $a.BenchmarkViewerCount;$viewerIndex++){
+                $before=Get-BenchFiniteNumber $initialViewer[$viewerIndex] 'initial viewer tokens'
+                $after=Get-BenchFiniteNumber $finalViewer[$viewerIndex] 'final viewer tokens'
+                if($before -lt 0 -or $after -lt 0 -or $before-$after -ne $expectedPerViewer[$viewerIndex]){$badProcessing++}
+                $startTotal+=$before;$endTotal+=$after
+            }
+            if($startTotal -ne $a.InitialGameplayTokens -or $endTotal -ne $a.FinalGameplayTokens){$badProcessing++}
+        }
         if(@($chatTrace).Count -ne $duration){$badDelivery++}
         $chatTotal=0;$chatLate=0
         for($second=0;$second -lt @($chatTrace).Count;$second++){

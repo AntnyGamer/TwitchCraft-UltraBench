@@ -137,8 +137,12 @@ request instead invokes !anvil TCB_Player01, which clears a column and
 places an anvil above a real simulated player. !mob and !swarm are not
 scheduled. This frequency controls the additional world-physics workload.
 
-The isolated-build observer requires real handler success, and the token
-ledger must agree with per-command costs across 32 separately funded viewers.
+The isolated-build observer requires real handler success. A lightweight hook
+in the successful production paid-command callback records the actual charge
+without two extra cached balance lookups during each measured command. After
+the timed window, independent balances for all 32 funded viewers must match
+each viewer's expected spend and the individual native charge observations.
+Historical per-command balance-read captures use a distinct comparison key.
 An independent daytime query follows only !night; ordinary Minecraft
 heartbeats establish server responsiveness for other handlers. Temporary
 block placement from !anvil, sound playback and outgoing Twitch messages
@@ -163,17 +167,19 @@ PERFORMANCE-REPORT.md excludes invalid cases from means and comparisons, separat
 focused IRC scenarios from the other registered-handler command experiments, and shows between-repeat ranges.
 Two repeats are exploratory; the report declares no statistically significant
 winner. The existing startup, synthetic diagnostic and long-soak reports remain.
-Power plan, RAM, CPU and host/background CPU context help identify confounders;
-clock-speed snapshots do not establish thermal throttling.
+Power plan, RAM, CPU and host/background CPU context help identify confounders.
+The separate Node.js player simulator contributes to the monitor's background
+CPU estimate, not to TwitchCraft or JVM CPU. Clock-speed snapshots do not
+establish thermal throttling.
 
 ## Remaining boundaries
 
-There is no connected gameplay client in the automatic suite. Console entity
-commands and forced chunks do not reproduce player movement, interactions,
-client rendering or continuous player-driven chunk generation. The original
-manual/live test tools remain available. No thermal sensor/throttling proof,
-WPF frame rendering, genuine Twitch network latency or exact allocation tracing
-is claimed. Other Minecraft versions/modded servers require compatible native
+The automated Minecraft suite has connected simulated protocol clients
+that move and receive chunks, but it does not measure human interactions,
+game-client graphics rendering, combat/mining or real Twitch network delay.
+The original manual/live test tools remain available. No thermal sensor or
+throttling proof, WPF frame rendering, genuine Twitch network latency or exact
+allocation tracing is claimed. Other Minecraft versions/modded servers require compatible native
 diagnostics and may fail honestly; other environments must be checked independently.
 
 Primary background references: [Minecraft's JMX announcement](https://feedback.minecraft.net/hc/en-us/articles/360044911972-Minecraft-Java-Edition-Nether-Release),

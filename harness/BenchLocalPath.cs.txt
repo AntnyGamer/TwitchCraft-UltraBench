@@ -76,15 +76,7 @@ public sealed partial class MainHandler
         _ => 0
     };
 
-    internal int BenchExpectedTokenSpend(int scheduledCommands)
-    {
-        int total = 0;
-        for (int i = 0; i < scheduledCommands; i++)
-            total = checked(total + BenchCommandCost(BenchCommandAt(i)));
-        return total;
-    }
-
-    internal int BenchPrepareGameplayWorkload(int scheduledCommands)
+    internal (int Total, int[] Initial, int[] ExpectedSpend) BenchPrepareGameplayWorkload(int scheduledCommands)
     {
         if (BenchNightCost <= 0 || BenchTrollCost <= 0 || BenchAnvilCost <= 0)
             throw new InvalidDataException("Real gameplay command prices must be positive.");
@@ -92,23 +84,36 @@ public sealed partial class MainHandler
         for (int i = 0; i < scheduledCommands; i++)
             spend[i % BenchViewerCount] = checked(spend[i % BenchViewerCount] + BenchCommandCost(BenchCommandAt(i)));
         int total = 0;
+        var initial = new int[BenchViewerCount];
         for (int i = 0; i < BenchViewerCount; i++)
         {
             string viewer = BenchViewerAt(i);
             int grant = checked(spend[i] + 100 + i * 20);
             if (Tokens.Award(viewer, grant) != grant)
                 throw new InvalidDataException("Could not pre-fund isolated viewer " + viewer);
-            total = checked(total + Tokens.GetBalance(viewer));
+            initial[i] = Tokens.GetBalance(viewer);
+            total = checked(total + initial[i]);
         }
-        return total;
+        return (total, initial, spend);
     }
 
-    internal int BenchTotalGameplayTokens()
+    internal int[] BenchGameplayViewerBalances()
     {
-        int total = 0;
+        var balances = new int[BenchViewerCount];
         for (int i = 0; i < BenchViewerCount; i++)
-            total = checked(total + Tokens.GetBalance(BenchViewerAt(i)));
-        return total;
+            balances[i] = Tokens.GetBalance(BenchViewerAt(i));
+        return balances;
+    }
+
+    // Instrumented native payment success; no extra cached balance reads per command.
+    internal void BenchObservePaidCommandCharge(string sender, int amount)
+    {
+        BenchOperation? op = _benchCurrentCommand.Value;
+        if (op is not null && string.Equals(op.Viewer, sender, StringComparison.Ordinal))
+        {
+            op.TokensCharged = checked(op.TokensCharged.GetValueOrDefault() + amount);
+            op.TokenChargeEvents++;
+        }
     }
 
     // Injected observation at the real dispatch-finally boundary, before
@@ -149,14 +154,15 @@ public sealed partial class MainHandler
             try
             {
                 op.DispatchedMs = console.Clock.Elapsed.TotalMilliseconds;
-                int before = Tokens.GetBalance(viewer);
+                op.TokensCharged = 0;
                 op.SubmittedMs = console.Clock.Elapsed.TotalMilliseconds;
                 await DispatchAsync(message.Trailing, prefix, message.SenderLogin, true, token).ConfigureAwait(false);
                 op.HandlerCompletedMs = console.Clock.Elapsed.TotalMilliseconds;
                 // A handler-completion timestamp is not a Minecraft acknowledgment.
                 op.WrittenMs = op.HandlerCompletedMs;
-                op.TokensCharged = before - Tokens.GetBalance(viewer);
-                if (op.HandlerSucceeded != true || op.TokensCharged != BenchCommandCost(command))
+                int expectedCharge = BenchCommandCost(command);
+                if (op.HandlerSucceeded != true || op.TokensCharged != expectedCharge ||
+                    op.TokenChargeEvents != (expectedCharge > 0 ? 1 : 0))
                 {
                     op.Status = "Failed";
                     return;
