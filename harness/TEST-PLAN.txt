@@ -4,15 +4,15 @@ A. 72 synthetic 2-minute cases: 4 profiles x 2 window states x 3 loads x 3 repea
 B. 16 one-minute diagnostics: Normal / LowResource x 8 diagnostic workloads.
 C. 4 thirty-minute soaks: Normal / LowResource x 2 repeats.
 D. 7 application startup measurements, plus one untimed warmup.
-E. 288 two-minute Minecraft cases: 4 profiles x 4 heaps x 3 console/UI loads
+E. 288 two-minute Minecraft cases: 4 profiles x 4 heaps x 3 real IRC command/UI loads
    x 3 repeats x player counts 1 and 2.
 F. 2 twenty-minute Minecraft four-phase cases: Normal, 4-GiB maximum heap,
    repeated separately with one and two players.
-   0–4m: no generated console/UI input; connected players hover.
+   0–4m: no scheduled IRC commands or UI chat input; connected players hover.
    4–11m: 2 commands/s, 20 UI lines/s; connected players move.
    11–17m: 8 commands/s, 100 UI lines/s; connected players move.
-   17–20m: no new console/UI input; connected players hover.
-G. 2 two-minute local IRC parser/queue/handler cases: one per player count.
+   17–20m: no new IRC commands or UI chat input; connected players hover.
+G. 2 two-minute focused local IRC parser/queue/handler cases: one per player count.
 H. 6 two-minute spike/recovery cases: three repeats per player count.
    Each repeat uses four cycles of 15s baseline, 5s spike, 10s recovery.
 
@@ -33,6 +33,16 @@ active protection and safe flight altitude for every client.
 This produces actual connected-player/chunk traffic without terrain randomness.
 No combat, mining, survival decisions, human rendering or Twitch network delay
 is simulated. Four-phase idle/recovery retain stationary connected players.
+
+Every Minecraft command-rate case now uses the seven-command rotation
+!night, !weather, !help, !playerlist, !tokens, !tokenleaderboard, !tokenrank.
+!mob and !swarm are excluded. Genuine registered-handler success, correct
+paid token spending and a separate acknowledged Minecraft time-query probe
+are required for every operation. Only !night has independently checked
+Minecraft gameplay state; the probe after other commands verifies server
+responsiveness, not outgoing Twitch replies or a specific weather outcome.
+Minecraft command-rate caps and global cooldown are disabled only within the
+isolated instrumented build; the original profile settings remain unchanged.
 
 Schema-4 command/JVM/OS/timing checks remain required. Schema 5 additionally
 requires correct bot identities, continuous client telemetry, acknowledged server
