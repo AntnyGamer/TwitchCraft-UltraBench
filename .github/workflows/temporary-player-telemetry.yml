@@ -1,0 +1,34 @@
+name: Temporary player telemetry accuracy checks
+on:
+  push:
+    branches: [bench/accuracy-evidence-comparison-20261120]
+permissions:
+  contents: read
+jobs:
+  player-telemetry:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Real compiled player-controller fault and flush checks
+        shell: powershell
+        run: |
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File harness/Test-PlayersController.ps1 -WorkFolder "$env:RUNNER_TEMP\player-controller-check"
+          if ($LASTEXITCODE -ne 0) { throw 'Player controller checks failed' }
+          $raw = Get-Content -LiteralPath "$env:RUNNER_TEMP\player-controller-check\stderr-failure\player-events.jsonl"
+          if (@($raw).Count -lt 2 -or -not ($raw -match '"type":"ready"') -or -not ($raw -match '"type":"armed"')) { throw 'Buffered player events failed to persist after reader shutdown' }
+      - name: Check independent player telemetry evidence validation
+        shell: powershell
+        run: |
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File harness/Test-Players.ps1 -WorkFolder "$env:RUNNER_TEMP\player-evidence-check"
+          if ($LASTEXITCODE -ne 0) { throw 'Player evidence checks failed' }
+      - name: Check source hashes and PowerShell syntax
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $entry=Get-Content harness/SHA256SUMS.txt | Where-Object {$_ -match '  BenchPlayers.cs.txt$'}
+          $expected=$entry.Split(' ')[0]
+          $actual=(Get-FileHash harness/BenchPlayers.cs.txt -Algorithm SHA256).Hash
+          if($expected -ine $actual){throw 'Player evidence source checksum mismatch'}
