@@ -1,4 +1,4 @@
-﻿// Automated local IRC path performance measurement, included in the default 241-case suite.
+﻿// Registered TwitchCraft command handling for isolated Minecraft workloads.
 using System;
 using System.Collections.Concurrent;
 using System.Diagnostics;
@@ -7,11 +7,6 @@ using System.Threading;
 using System.Threading.Tasks;
 
 namespace TwitchCraft_V1;
-
-public sealed partial class ChatCommandRegistry
-{
-    internal void BenchRegister(ChatCommandHandler handler) => _handlers.Add("ultrabench", handler);
-}
 
 public sealed partial class MainHandler
 {
@@ -59,43 +54,74 @@ public sealed partial class MainHandler
         return new { Verified = true, Command = "!night", DispatchCompletedMs = dispatchCompletedMs,
             ServerVerifiedMs = serverVerifiedMs, DaytimeTicks = daytime.Result, TokensCharged = startingBalance - balance };
     }
-    internal void BenchEnableLocalPath()
+    private const string BenchViewer = "benchviewer";
+    internal int BenchGameplayCommandCost => Commands.ScaleCost(15, 1);
+    internal string BenchDaytimeQuery => _minecraftVersionInfo?.DataPackFormatMajor >= 101
+        ? "time query minecraft:day" : "time query daytime";
+
+    internal int BenchPrepareGameplayWorkload(int scheduledCommands)
     {
-        _commandRegistry.BenchRegister(async (args,sender,ct) => {
-            if (args.Length!=1 || !_benchPath.TryGetValue(args[0],out var op)) return;
-            await _benchConsole!.ExecuteAsync("time set day","LocalIRC",op.ScheduledMs/1000,ct,operation:op).ConfigureAwait(false);
-            if (op.Status=="Executed") Commands.MarkCommandSuccess();
-            _benchPath.TryRemove(op.ID,out _);
-        });
+        int cost = BenchGameplayCommandCost;
+        if (scheduledCommands <= 0 || cost <= 0)
+            throw new InvalidDataException("Invalid registered command workload or token cost.");
+        int grant = checked(scheduledCommands * cost + 100);
+        if (Tokens.Award(BenchViewer, grant) != grant)
+            throw new InvalidDataException("Could not pre-fund the isolated benchmark viewer.");
+        return Tokens.GetBalance(BenchViewer);
     }
-    internal void BenchDispatchObserved(string payload)
+
+    internal async Task<BenchOperation> BenchLocalIRCAsync(double due, CancellationToken ct, bool focusedPath)
     {
-        if (!payload.StartsWith("!ultrabench ",StringComparison.Ordinal)) return;
-        string id=payload.Substring("!ultrabench ".Length);
-        if (_benchPath.TryGetValue(id,out var op)) op.DispatchedMs=_benchConsole!.Clock.Elapsed.TotalMilliseconds;
-    }
-    internal async Task<BenchOperation> BenchLocalIRCAsync(double due, CancellationToken ct)
-    {
-        var console=_benchConsole ?? throw new InvalidOperationException("Missing benchmark console.");
-        var op=console.Create("LocalIRC",due);
-        _benchPath[op.ID]=op;
-        // Inject at the line-receive boundary. No socket/Twitch network latency.
-        var message=new IRCMessage();
-        string frame="@mod=1;id="+op.ID+" :bench!bench@localhost PRIVMSG #ultrabench :!ultrabench "+op.ID;
-        op.ReceivedMs=console.Clock.Elapsed.TotalMilliseconds;
-        if (!message.TryParse(frame) || message.Command!="PRIVMSG" ||
-            !ParsedCommand.TryMatchPrefix(message.Trailing,"!","!",out string prefix))
-            throw new InvalidOperationException("Synthetic IRC parse/acceptance failed.");
-        op.ParsedMs=console.Clock.Elapsed.TotalMilliseconds;
-        op.QueuedMs=console.Clock.Elapsed.TotalMilliseconds;
-        if (!QueueCommand(token => DispatchAsync(message.Trailing,prefix,message.SenderLogin,true,token),message.Trailing,ct))
-        { op.Status="Rejected"; console.Operations.Enqueue(op); _benchPath.TryRemove(op.ID,out _); return op; }
-        try { await op.Finished.Task.WaitAsync(TimeSpan.FromSeconds(6),ct).ConfigureAwait(false); }
-        catch (OperationCanceledException) { op.Status="TimedOut"; }
-        catch (TimeoutException) { op.Status="TimedOut"; }
-        // A policy rejection never invokes the handler: retain that missing stage.
-        if (!op.SubmittedMs.HasValue) { op.Status="Rejected"; console.Operations.Enqueue(op); }
-        _benchPath.TryRemove(op.ID,out _);
+        var console = _benchConsole ?? throw new InvalidOperationException("Missing benchmark console.");
+        var op = console.Create(focusedPath ? "LocalIRC" : "Workload", due);
+        op.Command = "!night";
+        console.Operations.Enqueue(op);
+
+        // No Twitch socket: the real parser, command queue, registered !night
+        // handler, paid-token transaction and Minecraft transport all run.
+        var message = new IRCMessage();
+        string frame = "@mod=1;id=" + op.ID + " :benchviewer!benchviewer@localhost PRIVMSG #ultrabench :!night";
+        op.ReceivedMs = console.Clock.Elapsed.TotalMilliseconds;
+        if (!message.TryParse(frame) || message.Command != "PRIVMSG" ||
+            !ParsedCommand.TryMatchPrefix(message.Trailing, CommandPrefix, SecondaryCommandPrefix, out string prefix) ||
+            message.SenderLogin != BenchViewer)
+            throw new InvalidOperationException("Could not parse the benchmark IRC command.");
+        op.ParsedMs = console.Clock.Elapsed.TotalMilliseconds;
+        op.QueuedMs = console.Clock.Elapsed.TotalMilliseconds;
+        if (!QueueCommand(async token =>
+        {
+            try
+            {
+                op.DispatchedMs = console.Clock.Elapsed.TotalMilliseconds;
+                op.SubmittedMs = console.Clock.Elapsed.TotalMilliseconds;
+                int before = Tokens.GetBalance(BenchViewer);
+                await DispatchAsync(message.Trailing, prefix, message.SenderLogin, true, token).ConfigureAwait(false);
+                op.TokensCharged = before - Tokens.GetBalance(BenchViewer);
+                if (op.TokensCharged != BenchGameplayCommandCost)
+                {
+                    op.Status = "Failed";
+                    return;
+                }
+
+                // A paid handler returning proves only a successful send.
+                // Independently verify the resulting night state in Minecraft.
+                var check = await console.ExecuteAsync(BenchDaytimeQuery, "Verification", due, token, true).ConfigureAwait(false);
+                op.VerificationId = check.ID;
+                op.WrittenMs = check.WrittenMs;
+                op.AckMs = check.AckMs;
+                op.Result = check.Status == "Executed" && check.Result is >= 13000 and < 14000 ? 1 : 0;
+                op.Status = op.Result == 1 ? "Executed" : "Failed";
+            }
+            finally { op.Finished.TrySetResult(true); }
+        }, message.Trailing, ct))
+        {
+            op.Status = "Rejected";
+            return op;
+        }
+
+        try { await op.Finished.Task.WaitAsync(TimeSpan.FromSeconds(6), ct).ConfigureAwait(false); }
+        catch (OperationCanceledException) { op.Status = "TimedOut"; }
+        catch (TimeoutException) { op.Status = "TimedOut"; }
         return op;
     }
 }
