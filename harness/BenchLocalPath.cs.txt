@@ -105,7 +105,7 @@ public sealed partial class MainHandler
         return balances;
     }
 
-    // Instrumented native payment success; no extra token DB reads per command.
+    // Instrumented native payment success; no extra cached balance reads per command.
     internal void BenchObservePaidCommandCharge(string sender, int amount)
     {
         BenchOperation? op = _benchCurrentCommand.Value;
