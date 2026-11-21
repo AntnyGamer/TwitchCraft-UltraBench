@@ -40,7 +40,10 @@ Every Minecraft command-rate case rotates through !night, !troll TCB_Player01, !
 and places an anvil above the simulated player. !mob and !swarm are
 excluded. Thirty-two distinct viewers exercise separate funded token
 accounts and leaderboards. Every operation requires registered-handler
-success and exact token spending. Only !night has a dedicated world-state
+success and exact token spending. Native payment-success observation avoids
+two extra SQLite balance queries per command; independent per-viewer token
+balances are reconciled after measurement, not during it.
+Only !night has a dedicated world-state
 verification query; shared server heartbeats establish liveness.
 Handler latency excludes verification queries; neither outgoing Twitch
 replies nor transient anvil placement is independently checked.
