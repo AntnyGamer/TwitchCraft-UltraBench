@@ -12,6 +12,7 @@ $lines.Add('')
 $lines.Add('CPU: 100% is one logical core. Memory: MiB. Only cases that pass evidence validation enter aggregates. Invalid and missing measurements remain listed. WM_NULL and dispatcher queue latency are separate from frame rendering.')
 $lines.Add('')
 $lines.Add('The four profiles and 2/4/8/16 GiB maximum heaps are compared within the same workload and duration. A maximum heap is a limit, not consumed RAM. Three repetitions give an initial variability estimate but do not establish statistical significance. No winner is declared for differences smaller than observed variability.')
+$lines.Add('Measurement limitation: TwitchCraft CPU and RAM are sampled from the isolated instrumented app, including its existing benchmark-only probes, command scheduler and Minecraft console requests. These are not zero-overhead measurements of the unmodified app. The Java server and Node player clients are measured separately; GPU utilization and presented frame times are not measured.')
 $lines.Add('Profile comparisons vary both TwitchCraft settings and Minecraft view/simulation distances. Use matched Maximum cases with a retention override to isolate Twitch log retention.')
 $lines.Add('')
 $responsivenessIndex=$lines.Count
