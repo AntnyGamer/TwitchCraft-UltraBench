@@ -1,0 +1,24 @@
+name: Temporary final pinned Mineflayer tests
+on:
+  push:
+    branches: [real-twitchcraft-command-workload]
+permissions:
+  contents: read
+jobs:
+  player:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install exact pinned dependencies
+        shell: powershell
+        run: |
+          npm ci --prefix harness --ignore-scripts
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned player dependency restore failed' }
+      - name: Run existing eight controller tests
+        shell: powershell
+        run: |
+          node --test harness/Test-Players.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Mineflayer controller tests failed' }
