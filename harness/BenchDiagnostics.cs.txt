@@ -79,12 +79,13 @@ public partial class TwitchCraft
             {
                 // These are real WPF CompositionTarget callback intervals,
                 // NOT GPU-presented frame durations or a measured game FPS.
+                // Preserve the entire interval, even above 8192 callbacks on fast displays.
                 var frames = new List<double>(8192);
                 long previous = 0;
                 EventHandler callback = (_, _) =>
                 {
                     long now = Stopwatch.GetTimestamp();
-                    if (previous != 0 && frames.Count < 8192)
+                    if (previous != 0)
                         frames.Add((now - previous) * 1_000_000.0 / Stopwatch.Frequency);
                     previous = now;
                 };
