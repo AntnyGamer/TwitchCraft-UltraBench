@@ -52,17 +52,18 @@ public sealed partial class MainHandler
         return new { Verified = true, Command = "!night", DispatchCompletedMs = dispatchCompletedMs,
             ServerVerifiedMs = serverVerifiedMs, DaytimeTicks = daytime.Result, TokensCharged = startingBalance - balance };
     }
-    private const string BenchViewer = "benchviewer";
+    internal const int BenchViewerCount = 32;
     internal const int BenchAnvilInterval = 64;
     internal static readonly string[] BenchCommandMix =
-        ["!night", "!weather", "!help", "!playerlist", "!tokens", "!tokenleaderboard", "!tokenrank", "!anvil"];
+        ["!night", "!troll", "!help", "!playerlist", "!tokens", "!tokenleaderboard", "!tokenrank", "!anvil"];
+    internal static string BenchViewerAt(int index) => $"benchviewer{index % BenchViewerCount + 1:D2}";
 
     // A real in-game anvil every 64 requests exercises block placement
     // without flooding the world with falling blocks.
     internal static string BenchCommandAt(int index) => index % BenchAnvilInterval == BenchAnvilInterval - 1
         ? "!anvil" : BenchCommandMix[index % (BenchCommandMix.Length - 1)];
     internal int BenchNightCost => Commands.ScaleCost(15, 1);
-    internal int BenchWeatherCost => Commands.ScaleCost(10, 1);
+    internal int BenchTrollCost => Commands.ScaleCost(5, 1);
     internal int BenchAnvilCost => Commands.ScaleCost(5, 1);
     internal string BenchDaytimeQuery => _minecraftVersionInfo?.DataPackFormatMajor >= 101
         ? "time query minecraft:day" : "time query daytime";
@@ -70,7 +71,7 @@ public sealed partial class MainHandler
     private int BenchCommandCost(string command) => command switch
     {
         "!night" => BenchNightCost,
-        "!weather" => BenchWeatherCost,
+        "!troll" => BenchTrollCost,
         "!anvil" => BenchAnvilCost,
         _ => 0
     };
@@ -83,14 +84,31 @@ public sealed partial class MainHandler
         return total;
     }
 
-    internal int BenchPrepareGameplayWorkload(int expectedSpend)
+    internal int BenchPrepareGameplayWorkload(int scheduledCommands)
     {
-        if (BenchNightCost <= 0 || BenchWeatherCost <= 0 || BenchAnvilCost <= 0)
+        if (BenchNightCost <= 0 || BenchTrollCost <= 0 || BenchAnvilCost <= 0)
             throw new InvalidDataException("Real gameplay command prices must be positive.");
-        int grant = checked(expectedSpend + 100);
-        if (Tokens.Award(BenchViewer, grant) != grant)
-            throw new InvalidDataException("Could not pre-fund the isolated benchmark viewer.");
-        return Tokens.GetBalance(BenchViewer);
+        var spend = new int[BenchViewerCount];
+        for (int i = 0; i < scheduledCommands; i++)
+            spend[i % BenchViewerCount] = checked(spend[i % BenchViewerCount] + BenchCommandCost(BenchCommandAt(i)));
+        int total = 0;
+        for (int i = 0; i < BenchViewerCount; i++)
+        {
+            string viewer = BenchViewerAt(i);
+            int grant = checked(spend[i] + 100 + i * 20);
+            if (Tokens.Award(viewer, grant) != grant)
+                throw new InvalidDataException("Could not pre-fund isolated viewer " + viewer);
+            total = checked(total + Tokens.GetBalance(viewer));
+        }
+        return total;
+    }
+
+    internal int BenchTotalGameplayTokens()
+    {
+        int total = 0;
+        for (int i = 0; i < BenchViewerCount; i++)
+            total = checked(total + Tokens.GetBalance(BenchViewerAt(i)));
+        return total;
     }
 
     // Injected observation at the real dispatch-finally boundary, before
@@ -108,18 +126,20 @@ public sealed partial class MainHandler
         var op = console.Create(focusedPath ? "LocalIRC" : "Workload", due);
         string command = BenchCommandAt(commandIndex);
         op.Command = command;
+        string viewer = BenchViewerAt(commandIndex);
+        op.Viewer = viewer;
         console.Operations.Enqueue(op);
 
         // The offline IRC frame exercises the genuine parser, queue, registered
         // command, token transaction (when paid) and Minecraft transport (when used).
         var message = new IRCMessage();
         string frame = "@mod=1;id=" + op.ID +
-            " :benchviewer!benchviewer@localhost PRIVMSG #ultrabench :" +
-            (command == "!anvil" ? "!anvil TCB_Player01" : command);
+            " :" + viewer + "!" + viewer + "@localhost PRIVMSG #ultrabench :" +
+            (command is "!anvil" or "!troll" ? command + " TCB_Player01" : command);
         op.ReceivedMs = console.Clock.Elapsed.TotalMilliseconds;
         if (!message.TryParse(frame) || message.Command != "PRIVMSG" ||
             !ParsedCommand.TryMatchPrefix(message.Trailing, CommandPrefix, SecondaryCommandPrefix, out string prefix) ||
-            message.SenderLogin != BenchViewer)
+            message.SenderLogin != viewer)
             throw new InvalidOperationException("Could not parse the benchmark IRC command.");
         op.ParsedMs = console.Clock.Elapsed.TotalMilliseconds;
         op.QueuedMs = console.Clock.Elapsed.TotalMilliseconds;
@@ -129,25 +149,30 @@ public sealed partial class MainHandler
             try
             {
                 op.DispatchedMs = console.Clock.Elapsed.TotalMilliseconds;
+                int before = Tokens.GetBalance(viewer);
                 op.SubmittedMs = console.Clock.Elapsed.TotalMilliseconds;
-                int before = Tokens.GetBalance(BenchViewer);
                 await DispatchAsync(message.Trailing, prefix, message.SenderLogin, true, token).ConfigureAwait(false);
-                op.TokensCharged = before - Tokens.GetBalance(BenchViewer);
+                op.HandlerCompletedMs = console.Clock.Elapsed.TotalMilliseconds;
+                // A handler-completion timestamp is not a Minecraft acknowledgment.
+                op.WrittenMs = op.HandlerCompletedMs;
+                op.TokensCharged = before - Tokens.GetBalance(viewer);
                 if (op.HandlerSucceeded != true || op.TokensCharged != BenchCommandCost(command))
                 {
                     op.Status = "Failed";
                     return;
                 }
 
-                // The time query proves nighttime for !night and server liveness
-                // for others. The actual !anvil handler charges tokens and sends
-                // Minecraft commands, but the temporary block isn't asserted.
-                var check = await console.ExecuteAsync(BenchDaytimeQuery, "Verification", due, token, true).ConfigureAwait(false);
-                op.VerificationId = check.ID;
-                op.WrittenMs = check.WrittenMs;
-                op.AckMs = check.AckMs;
-                op.Result = check.Status == "Executed" && check.Result is >= 0 and < 24000 &&
-                    (command != "!night" || check.Result is >= 13000 and < 14000) ? 1 : 0;
+                // Heartbeats independently establish Minecraft liveness for the
+                // whole run. Only !night needs an extra per-command world-state
+                // query; probing every other handler would double server traffic.
+                if (command == "!night")
+                {
+                    var check = await console.ExecuteAsync(BenchDaytimeQuery, "Verification", due, token, true).ConfigureAwait(false);
+                    op.VerificationId = check.ID;
+                    op.AckMs = check.AckMs;
+                    op.Result = check.Status == "Executed" && check.Result is >= 13000 and < 14000 ? 1 : 0;
+                }
+                else op.Result = 1;
                 op.Status = op.Result == 1 ? "Executed" : "Failed";
             }
             finally

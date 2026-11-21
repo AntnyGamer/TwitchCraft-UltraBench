@@ -11,7 +11,7 @@ function Get-BenchPlayerPhase([double]$AtMs,[bool]$FourPhase) {
 }
 function Test-BenchPlayerEvidence([string]$CaseDir,$Audit,$Operations) {
     $a=$Audit
-    if($a.PlayerSimulation -ne $true -or $a.ConnectedPlayer -ne $true -or $a.PlayerScenario -cnotin @('CreativeFlightSquare128-v1','CreativeFlightSquare128-v2','CreativeFlightSquare128-v3','CreativeFlightSquare128-v4','CreativeFlightSquare128-v5') -or
+    if($a.PlayerSimulation -ne $true -or $a.ConnectedPlayer -ne $true -or $a.PlayerScenario -cnotin @('CreativeFlightSquare128-v1','CreativeFlightSquare128-v2','CreativeFlightSquare128-v3','CreativeFlightSquare128-v4','CreativeFlightSquare128-v5','CreativeFlightSquare128-v6') -or
         $a.PlayerCount -lt 1 -or $a.PlayerCount -gt 8 -or $a.PlayerCount -ne [Math]::Floor($a.PlayerCount) -or $a.PlayerNonce -cnotmatch '^[0-9a-f]{32}$') {throw 'Missing/invalid live-player scenario identity.'}
     $plan=Get-Content -LiteralPath (Join-Path $CaseDir 'player-plan.json') -Raw | ConvertFrom-Json
     $identity=Get-Content -LiteralPath (Join-Path $CaseDir 'player-process.json') -Raw | ConvertFrom-Json
@@ -26,8 +26,9 @@ function Test-BenchPlayerEvidence([string]$CaseDir,$Audit,$Operations) {
     $ready=@($events | Where-Object {$_.type -ceq 'ready'})[0]
     if($ready.count -ne $a.PlayerCount -or $ready.version -cne $plan.version){throw 'Player protocol version/count mismatch.'}
     if($a.PlayerScenario -cne 'CreativeFlightSquare128-v1' -and $ready.viewDistance -ne 32){throw 'Player view request would cap the Maximum server profile.'}
-    $requiresProtection=$a.PlayerScenario -cin @('CreativeFlightSquare128-v4','CreativeFlightSquare128-v5')
-    $expectedY=if($a.PlayerScenario -ceq 'CreativeFlightSquare128-v5'){300}else{320}
+    $requiresProtection=$a.PlayerScenario -cin @('CreativeFlightSquare128-v4','CreativeFlightSquare128-v5','CreativeFlightSquare128-v6')
+    $reducedProbeRate=$a.PlayerScenario -ceq 'CreativeFlightSquare128-v6'
+    $expectedY=if($a.PlayerScenario -cin @('CreativeFlightSquare128-v5','CreativeFlightSquare128-v6')){300}else{320}
     if($requiresProtection){
         $armed=@($events | Where-Object {$_.type -ceq 'armed'})[0]
         if($armed.protectedCount -ne $a.PlayerCount){throw 'Not all players confirmed damage protection before the case.'}
@@ -37,7 +38,7 @@ function Test-BenchPlayerEvidence([string]$CaseDir,$Audit,$Operations) {
             $confirmed=@($Operations | Where-Object {$_.Kind -ceq 'PlayerSetup' -and $_.TimeBasis -ceq 'Startup' -and
                 $_.Command -ceq $effect -and $_.Status -ceq 'Executed' -and $_.Result -eq 1}).Count
             if($confirmed -ne 1){throw ('Missing server acknowledgment of protection for '+$name)}
-            if($a.PlayerScenario -ceq 'CreativeFlightSquare128-v5'){
+            if($a.PlayerScenario -cin @('CreativeFlightSquare128-v5','CreativeFlightSquare128-v6')){
                 $teleport='tp '+$name+' '+(($i-1)*64)+' 300 0'
                 if(@($Operations | Where-Object {$_.Kind -ceq 'PlayerSetup' -and $_.TimeBasis -ceq 'Startup' -and
                     $_.Command -ceq $teleport -and $_.Status -ceq 'Executed' -and $_.Result -eq 1}).Count -ne 1){
@@ -129,12 +130,14 @@ function Test-BenchPlayerEvidence([string]$CaseDir,$Audit,$Operations) {
         foreach($command in $commands){
             if(-not $probesByCommand.ContainsKey($command)){throw ('Insufficient server player-probe coverage: '+$name)}
             $q=$probesByCommand[$command]
-            if($q.Count -lt [int]($a.RequestedSeconds*.65) -or $q[0].AckMs -gt 2500 -or $q[-1].AckMs -lt $duration-2500){throw ('Insufficient server player-probe coverage: '+$name)}
+            if($q.Count -lt [int]($a.RequestedSeconds*$(if($reducedProbeRate){.35}else{.65})) -or
+                $q[0].AckMs -gt $(if($reducedProbeRate){3500}else{2500}) -or
+                $q[-1].AckMs -lt $duration-$(if($reducedProbeRate){3500}else{2500})){throw ('Insufficient server player-probe coverage: '+$name)}
             $last=-1.0
             foreach($op in $q){
                 $ack=Get-BenchFiniteNumber $op.AckMs 'player probe acknowledgment'
                 [void](Get-BenchFiniteNumber $op.Result 'player probe result')
-                if($ack -le $last -or ($last -ge 0 -and $ack-$last -gt 3000) -or ($command -ceq $commands[0] -and $op.Result -ne 1)){throw 'A server player-presence/position probe failed.'}
+                if($ack -le $last -or ($last -ge 0 -and $ack-$last -gt $(if($reducedProbeRate){5000}else{3000})) -or ($command -ceq $commands[0] -and $op.Result -ne 1)){throw 'A server player-presence/position probe failed.'}
                 $last=$ack
             }
             $queries+=,$q
@@ -163,14 +166,18 @@ function Test-BenchPlayerEvidence([string]$CaseDir,$Audit,$Operations) {
             }
         }
         $activeSeconds=if($a.PhaseMode -ceq 'FourPhase'){780}else{$a.RequestedSeconds}
-        if($distance -lt $activeSeconds*.5 -or $playerState[$name].moves -lt $activeSeconds -or $playerState[$name].chunks -lt 1){throw 'Connected player did not produce measured movement and chunk traffic.'}
+        $newChunks=$playerState[$name].chunks-$samplePlayers[0][$name].chunks
+        if($distance -lt $activeSeconds*.5 -or $playerState[$name].moves -lt $activeSeconds -or
+            ($reducedProbeRate -and $newChunks -lt 1) -or $playerState[$name].chunks -lt 1){
+            throw 'Connected player did not produce measured movement and new chunk deliveries.'
+        }
         if($fourPhase){foreach($phase in @('Normal','Peak')){
             $minimum=if($phase -eq 'Normal'){416}else{356}
             $phaseKey=$name+'/'+$phase
             if(-not $phaseStates.ContainsKey($phaseKey) -or $phaseStates[$phaseKey].Last.moves-$phaseStates[$phaseKey].First.moves -lt $minimum -or
                 $phaseDistances[$phase] -lt $minimum*.5){throw ('Missing player motion in four-phase '+$phase+' interval.')}
         }}
-        $serverDistance+=$distance;$chunks+=$playerState[$name].chunks
+        $serverDistance+=$distance;$chunks+=$(if($reducedProbeRate){$newChunks}else{$playerState[$name].chunks})
     }
     $cpuSpan=($during[-1].AtMs-$during[0].AtMs)
     $cpu=100.0*($during[-1].CpuMs-$during[0].CpuMs)/$cpuSpan

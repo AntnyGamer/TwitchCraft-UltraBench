@@ -104,6 +104,7 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
             continue
         }
         $a=Get-Content -Encoding UTF8 -LiteralPath $row.AuditPath -Raw | ConvertFrom-Json
+        $realHandler=Field $a 'RealCommandHandler'
         $s=Get-Content -Encoding UTF8 -LiteralPath (Join-Path $row.MonitorFolder 'summary.json') -Raw | ConvertFrom-Json
         if($null -ne $check -and $a.RequestedSeconds -ne $check.Seconds){
             throw 'Recorded duration differs from the planned measurement window.'
@@ -152,7 +153,8 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
         $lines.Add('')
         $lines.Add('| Dispatcher priority | Deadline misses ('+$a.DispatcherDeadlineMs+' ms) | Completed-only P50 / P95 / P99 / max (ms) | First to last missed enqueue |')
         $lines.Add('| --- | ---: | ---: | ---: |')
-        $backgroundMisses=@(Read-BenchJsonArray (Join-Path $caseDir 'dispatcher-probes.json') | Where-Object Status -ceq 'TimedOut')
+        $dispatcherTrace=@(Read-BenchJsonArray (Join-Path $caseDir 'dispatcher-probes.json'))
+        $backgroundMisses=@($dispatcherTrace | Where-Object Status -ceq 'TimedOut')
         Add-DispatcherProbeReport 'Background' $m.DispatcherAttempts $m.DispatcherTimeouts $a.DispatcherLatencyMs $backgroundMisses
         $anomalies=@()
         if($m.DispatcherTimeouts -gt 0){$anomalies+='Background '+$m.DispatcherTimeouts+'/'+$m.DispatcherAttempts}
@@ -173,19 +175,29 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
             $lines.Add('Simulated IRC '+$smoke.Command+' used the registered handler. Frame-to-handler-completion '+(F $smoke.DispatchCompletedMs)+' ms; frame-to-Minecraft verification '+(F $smoke.ServerVerifiedMs)+' ms; tokens charged '+$smoke.TokensCharged+'. This single pre-measurement check excludes Twitch network traffic.')
         }
         Add-SchedulerDiagnostics $a
-        if($a.RealCommandHandler -and $a.GameplayCommand -eq 'Mixed'){
-            $mixOps=@(Read-BenchJsonArray (Join-Path $caseDir 'operations.json') |
+        $workloadOps=@()
+        if(($realHandler -and $a.GameplayCommand -eq 'Mixed') -or
+            $a.ChatSpikeRecovery -or ($a.PhaseMode -eq 'FourPhase' -and -not $a.LocalIRCPath)){
+            $workloadOps=@(Read-BenchJsonArray (Join-Path $caseDir 'operations.json') |
                 Where-Object {$_.Kind -in @('Workload','LocalIRC')})
+        }
+        if($realHandler -and $a.GameplayCommand -eq 'Mixed'){
+            $commandCounts=[System.Collections.Generic.Dictionary[string,int]]::new([StringComparer]::Ordinal)
+            foreach($op in $workloadOps){
+                $name=[string]$op.Command
+                if($commandCounts.ContainsKey($name)){$commandCounts[$name]++}
+                else{$commandCounts[$name]=1}
+            }
             $parts=@(foreach($command in @($a.CommandMix)){
-                $count=@($mixOps | Where-Object {$_.Command -ceq $command}).Count
+                $count=if($commandCounts.ContainsKey([string]$command)){$commandCounts[[string]$command]}else{0}
                 $command+': '+$count
             })
             $lines.Add('Registered command mix (one !anvil per 64 commands): '+($parts -join '; ')+'.')
-            $lines.Add('Expected gameplay token spend: '+$a.ExpectedGameplayTokenSpend+'; !night cost: '+$a.GameplayNightCost+'; !weather cost: '+$a.GameplayWeatherCost+'; !anvil cost: '+$a.GameplayAnvilCost+'.')
+            $lines.Add('Expected gameplay token spend: '+$a.ExpectedGameplayTokenSpend+' across '+$a.BenchmarkViewerCount+' separate viewers; !night cost: '+$a.GameplayNightCost+'; !troll cost: '+$a.GameplayTrollCost+'; !anvil cost: '+$a.GameplayAnvilCost+'.')
         }
         $lines.Add('Commands scheduled / attempted / written / executed / failed / timed out: '+$a.ScheduledCommands+' / '+$a.AttemptedCommands+' / '+$a.WrittenCommands+' / '+$a.ExecutedCommands+' / '+$a.FailedCommands+' / '+$a.TimedOutCommands+'. Executed rate: '+(F $a.AchievedCommandRate)+'/s; chat rate: '+(F $a.AchievedChatRate)+'/s. Maximum backlog: '+$a.MaxBacklog+'; missed deadlines: '+$a.MissedDeadlines+'; timing drift: '+(F $a.TimingDriftMs)+' ms.')
         $lines.Add('')
-        $lines.Add('Handler dispatch through Minecraft verification probe P50 / P95 / P99 / max: '+(F $a.CommandLatencyMs.P50)+' / '+(F $a.CommandLatencyMs.P95)+' / '+(F $a.CommandLatencyMs.P99)+' / '+(F $a.CommandLatencyMs.Max)+' ms.')
+        $lines.Add('Real handler completion latency (verification excluded) P50 / P95 / P99 / max: '+(F $a.CommandLatencyMs.P50)+' / '+(F $a.CommandLatencyMs.P95)+' / '+(F $a.CommandLatencyMs.P99)+' / '+(F $a.CommandLatencyMs.Max)+' ms.')
         if($a.SchemaVersion -eq 5){
             $lines.Add('Minecraft '+$m.Players.MinecraftVersion+'; connected players: '+$a.PlayerCount+'; server-observed horizontal travel: '+(F $m.Players.ServerDistanceBlocks)+' blocks. Client CPU mean: '+(F $m.Players.NodeCpuCorePct)+' core %; resident memory mean: '+(F $m.Players.NodeWorkingMiB.Mean)+' MiB (separate from TwitchCraft/JVM).')
             if($m.Players.DamageProtectionVerified){
@@ -200,8 +212,8 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
                 $lines.Add('| '+$window.Phase+' | '+$window.Player+' | '+(F $window.FirstSeconds)+' | '+(F $window.LastSeconds)+' | '+$window.Deliveries+' |')
             }
         }
-        if($a.RealCommandHandler){$lines.Add('Offline IRC end-to-end P50 / P95 / P99 / max: '+(F $a.EndToEndMs.P50)+' / '+(F $a.EndToEndMs.P95)+' / '+(F $a.EndToEndMs.P99)+' / '+(F $a.EndToEndMs.Max)+' ms. Stages are preserved in operations.json. Eight genuine registered TwitchCraft handlers run, including !anvil placing an anvil every 64 commands. Each operation checks handler success and token spending. !night independently verifies Minecraft nighttime; other commands, including !anvil, use Minecraft time-query liveness probes rather than independent proof of transient block placement. No Twitch network or outgoing chat delivery is measured.')}
-        if($a.RealCommandHandler){
+        if($realHandler){$lines.Add('Offline IRC-to-handler completion P50 / P95 / P99 / max: '+(F $a.EndToEndMs.P50)+' / '+(F $a.EndToEndMs.P95)+' / '+(F $a.EndToEndMs.P99)+' / '+(F $a.EndToEndMs.Max)+' ms. Stages are preserved in operations.json. Eight genuine registered TwitchCraft handlers run, including !anvil placing an anvil every 64 commands. Each operation checks handler success and token spending across 32 viewers. !night independently verifies Minecraft nighttime; the shared heartbeat monitors server liveness without a redundant query after every other handler. The sound effect and transient anvil state are not independently proved. No Twitch network or outgoing chat delivery is measured.')}
+        if($realHandler){
             $lines.Add('')
             $lines.Add('| IRC stage | P50 ms | P95 ms | P99 ms | Maximum ms |')
             $lines.Add('| --- | ---: | ---: | ---: | ---: |')
@@ -212,8 +224,7 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
         if($a.ChatSpikeRecovery){
             # These 30s baseline/peak/recovery intervals repeat four times.
             # Classification uses the originally SCHEDULED time, not late delivery.
-            $trace=@(Read-BenchJsonArray (Join-Path $caseDir 'operations.json') |
-                Where-Object {$_.Kind -eq 'LocalIRC' -and $_.Status -eq 'Executed'})
+            $trace=@($workloadOps | Where-Object {$_.Kind -eq 'LocalIRC' -and $_.Status -eq 'Executed'})
             $lines.Add('')
             $lines.Add('### Chat spike and recovery (four reproducible 30-second cycles)')
             $lines.Add('')
@@ -240,8 +251,8 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
             $samples=@(Read-BenchJsonLines (Join-Path $caseDir 'jvm-samples.jsonl'))
             $events=@(Read-BenchJsonLines (Join-Path $caseDir 'jvm-events.jsonl'))
             $beats=@(Read-BenchJsonArray (Join-Path $caseDir 'heartbeats.json') | Sort-Object AtMs)
-            $ops=@(Read-BenchJsonArray (Join-Path $caseDir 'operations.json') | Where-Object {$_.Kind -in @('Workload','LocalIRC')})
-            $ui=@(Read-BenchJsonArray (Join-Path $caseDir 'dispatcher-probes.json'))
+            $ops=$workloadOps
+            $ui=$dispatcherTrace
             $ranges=@([pscustomobject]@{Name='Idle / baseline';Start=0;End=240},[pscustomobject]@{Name='Normal command workload';Start=240;End=660},[pscustomobject]@{Name='Peak workload';Start=660;End=1020},[pscustomobject]@{Name='Recovery';Start=1020;End=1200})
             foreach($range in $ranges){
                 $name=[string]$range.Name;$from=[double]$range.Start;$to=[double]$range.End

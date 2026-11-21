@@ -377,7 +377,9 @@ function Get-BenchDistribution($Values) {
     }
     if ($v.Count -eq 0) {return [pscustomobject]@{Count=0;Mean=$null;P50=$null;P95=$null;P99=$null;Max=$null}}
     $v.Sort()
-    return [pscustomobject]@{Count=$v.Count;Mean=($v | Measure-Object -Average).Average;P50=$v[[Math]::Max(0,[int][Math]::Ceiling($v.Count*.5)-1)];P95=$v[[Math]::Max(0,[int][Math]::Ceiling($v.Count*.95)-1)];P99=$v[[Math]::Max(0,[int][Math]::Ceiling($v.Count*.99)-1)];Max=$v[-1]}
+    $sum=0.0
+    foreach($number in $v){$sum+=$number}
+    return [pscustomobject]@{Count=$v.Count;Mean=($sum/$v.Count);P50=$v[[Math]::Max(0,[int][Math]::Ceiling($v.Count*.5)-1)];P95=$v[[Math]::Max(0,[int][Math]::Ceiling($v.Count*.95)-1)];P99=$v[[Math]::Max(0,[int][Math]::Ceiling($v.Count*.99)-1)];Max=$v[-1]}
 }
 
 function Get-BenchFiniteNumber($Value,[string]$Name) {
@@ -533,10 +535,10 @@ function Test-BenchHeapEvidence([string]$CaseDir,[string]$MonitorDir) {
         $events=@(Read-BenchJsonLines (Join-Path $CaseDir 'jvm-events.jsonl'))
         $during=@($events | Where-Object {$_.EpochMs -ge $a.MeasureStartEpochMs -and $_.EpochMs -le $a.MeasureEndEpochMs})
         $os=@(Import-Csv -LiteralPath (Join-Path $MonitorDir 'samples.csv'))
-        $registeredMix=@('!night','!weather','!help','!playerlist','!tokens','!tokenleaderboard','!tokenrank','!anvil')
+        $registeredMix=@('!night','!troll','!help','!playerlist','!tokens','!tokenleaderboard','!tokenrank','!anvil')
         if($a.SchemaVersion -ne 5 -or $a.RealCommandHandler -ne $true -or $a.GameplayCommand -cne 'Mixed' -or
-            $a.GameplayNightCost -le 0 -or $a.GameplayWeatherCost -le 0 -or $a.GameplayAnvilCost -le 0 -or
-            $a.AnvilInterval -ne 64 -or
+            $a.GameplayNightCost -le 0 -or $a.GameplayTrollCost -le 0 -or $a.GameplayAnvilCost -le 0 -or
+            $a.AnvilInterval -ne 64 -or $a.BenchmarkViewerCount -ne 32 -or
             $a.DaytimeQuery -cnotin @('time query daytime','time query minecraft:day') -or
             @($a.CommandMix).Count -ne $registeredMix.Count){
             throw 'Only the documented real mixed-command workload is accepted; start a fresh run.'
@@ -600,6 +602,7 @@ function Test-BenchHeapEvidence([string]$CaseDir,[string]$MonitorDir) {
                 $verify.AckMs -lt $verify.SubmittedMs -or $verify.AckMs -gt $duration*1000){$badProcessing++}
         }
         $linkedVerification=@{}
+        $expectedVerifications=0
         $expectedTokenSpend=0
         for($index=0;$index -lt $ops.Count;$index++) {
             $op=$ops[$index]
@@ -613,38 +616,46 @@ function Test-BenchHeapEvidence([string]$CaseDir,[string]$MonitorDir) {
             $scheduled=Get-BenchFiniteNumber $op.ScheduledMs 'scheduled command time'
             $attempt=Get-BenchFiniteNumber $op.AttemptMs 'command attempt time'
             $submitted=Get-BenchFiniteNumber $op.SubmittedMs 'command submission time'
-            $written=Get-BenchFiniteNumber $op.WrittenMs 'command write time'
-            $ack=Get-BenchFiniteNumber $op.AckMs 'command acknowledgment time'
-            $latency=Get-BenchFiniteNumber $op.LatencyMs 'command latency'
+            $written=Get-BenchFiniteNumber $op.WrittenMs 'handler completion/write time'
+            $handler=Get-BenchFiniteNumber $op.HandlerCompletedMs 'handler completion time'
+            $latency=Get-BenchFiniteNumber $op.LatencyMs 'registered handler latency'
             $expectedKind=if($a.LocalIRCPath){'LocalIRC'}else{'Workload'}
             $expectedCommand=if($index%$a.AnvilInterval -eq ($a.AnvilInterval-1)){'!anvil'}else{$registeredMix[$index%($registeredMix.Count-1)]}
-            $expectedCharge=if($expectedCommand -ceq '!night'){$a.GameplayNightCost}elseif($expectedCommand -ceq '!weather'){$a.GameplayWeatherCost}elseif($expectedCommand -ceq '!anvil'){$a.GameplayAnvilCost}else{0}
+            $expectedCharge=if($expectedCommand -ceq '!night'){$a.GameplayNightCost}elseif($expectedCommand -ceq '!troll'){$a.GameplayTrollCost}elseif($expectedCommand -ceq '!anvil'){$a.GameplayAnvilCost}else{0}
+            $expectedViewer='benchviewer'+(($index%$a.BenchmarkViewerCount)+1).ToString('00')
             $expectedTokenSpend+=$expectedCharge
             if($op.TimeBasis -cne 'Measured' -or $op.Kind -cne $expectedKind -or $op.Command -cne $expectedCommand -or
-                $op.HandlerSucceeded -isnot [bool] -or $op.HandlerSucceeded -ne $true -or
-                [Math]::Abs($scheduled-$due) -gt .001 -or $attempt -lt $due-.001 -or $submitted -lt $attempt -or $written -lt $submitted -or
+                $op.Viewer -cne $expectedViewer -or $op.HandlerSucceeded -isnot [bool] -or $op.HandlerSucceeded -ne $true -or
+                [Math]::Abs($scheduled-$due) -gt .001 -or $attempt -lt $due-.001 -or $submitted -lt $attempt -or
+                $written -ne $handler -or $written -lt $submitted -or
                 $written-$due -gt 250 -or $written -ge $duration*1000 -or $written -lt 0){$badDelivery++}
             if($a.PhaseMode -eq 'FourPhase' -and (($index -lt 840 -and $written -ge 660000) -or $written -ge 1020000)){$badDelivery++}
-            if ($op.Status -cne 'Executed' -or $op.Result -ne 1 -or $ack -gt $duration*1000 -or $ack -lt $submitted -or
-                [Math]::Abs($latency-($ack-$submitted)) -gt .000001){$badProcessing++}
+            if ($op.Status -cne 'Executed' -or $op.Result -ne 1 -or
+                [Math]::Abs($latency-($handler-$submitted)) -gt .000001 -or
+                (Get-BenchFiniteNumber $op.TokensCharged 'paid tokens') -ne $expectedCharge){$badProcessing++}
             $verificationId=[string]$op.VerificationId
-            if(-not $verificationById.ContainsKey($verificationId) -or $linkedVerification.ContainsKey($verificationId)){$badProcessing++}
-            else {
-                $linkedVerification[$verificationId]=$true
-                $verification=$verificationById[$verificationId]
-                if($written -ne (Get-BenchFiniteNumber $verification.WrittenMs 'verification written') -or
-                    $ack -ne (Get-BenchFiniteNumber $verification.AckMs 'verification ack') -or
-                    (Get-BenchFiniteNumber $op.TokensCharged 'paid tokens') -ne $expectedCharge -or
-                    ($expectedCommand -ceq '!night' -and ($verification.Result -lt 13000 -or $verification.Result -ge 14000))){$badProcessing++}
-            }
+            if($expectedCommand -ceq '!night'){
+                $expectedVerifications++
+                $ack=Get-BenchFiniteNumber $op.AckMs 'night verification acknowledgment'
+                if(-not $verificationById.ContainsKey($verificationId) -or $linkedVerification.ContainsKey($verificationId)){$badProcessing++}
+                else {
+                    $linkedVerification[$verificationId]=$true
+                    $verification=$verificationById[$verificationId]
+                    if($ack -ne (Get-BenchFiniteNumber $verification.AckMs 'verification ack') -or
+                        (Get-BenchFiniteNumber $verification.SubmittedMs 'verification submitted') -lt $handler -or
+                        $ack -lt $handler -or $ack -gt $duration*1000 -or
+                        [Math]::Abs((Get-BenchFiniteNumber $op.VerificationLatencyMs 'night verification latency')-($ack-$handler)) -gt .000001 -or
+                        $verification.Result -lt 13000 -or $verification.Result -ge 14000){$badProcessing++}
+                }
+            } elseif ($verificationId.Length -ne 0 -or $null -ne $op.AckMs -or $null -ne $op.VerificationLatencyMs){$badProcessing++}
             if($a.RealCommandHandler){
-                $stages=@($attempt,(Get-BenchFiniteNumber $op.ReceivedMs 'IRC receive time'),(Get-BenchFiniteNumber $op.ParsedMs 'IRC parse time'),(Get-BenchFiniteNumber $op.QueuedMs 'IRC queue time'),(Get-BenchFiniteNumber $op.DispatchedMs 'IRC dispatch time'),$submitted,$ack)
+                $stages=@($attempt,(Get-BenchFiniteNumber $op.ReceivedMs 'IRC receive time'),(Get-BenchFiniteNumber $op.ParsedMs 'IRC parse time'),(Get-BenchFiniteNumber $op.QueuedMs 'IRC queue time'),(Get-BenchFiniteNumber $op.DispatchedMs 'IRC dispatch time'),$submitted,$handler)
                 for($stage=1;$stage -lt $stages.Count;$stage++){if($stages[$stage] -lt $stages[$stage-1]){$badProcessing++}}
-                if([Math]::Abs((Get-BenchFiniteNumber $op.EndToEndMs 'end-to-end latency')-($ack-$stages[1])) -gt .000001){$badProcessing++}
+                if([Math]::Abs((Get-BenchFiniteNumber $op.EndToEndMs 'IRC-to-handler latency')-($handler-$stages[1])) -gt .000001){$badProcessing++}
             }
         }
         if(@($allOps | Where-Object {$_.Kind -cnotin @('Setup','Heartbeat','Boundary','Workload','LocalIRC','Verification','PlayerSetup','PlayerProbe')}).Count){$badDelivery++}
-        if($verificationOps.Count -ne $expected -or $linkedVerification.Count -ne $expected -or
+        if($verificationOps.Count -ne $expectedVerifications -or $linkedVerification.Count -ne $expectedVerifications -or
             $a.ExpectedGameplayTokenSpend -ne $expectedTokenSpend -or
             (Get-BenchFiniteNumber $a.InitialGameplayTokens 'initial gameplay tokens') -
             (Get-BenchFiniteNumber $a.FinalGameplayTokens 'final gameplay tokens') -ne $expectedTokenSpend){$badProcessing++}
@@ -812,14 +823,16 @@ function Test-BenchHeapEvidence([string]$CaseDir,[string]$MonitorDir) {
         foreach($pause in $pauses){if((Get-BenchFiniteNumber $pause.DurationMs 'JFR pause duration') -lt 0){throw 'Negative JFR pause duration.'}}
         $allocationBytes=0.0;foreach($sample in $allocated){$weight=Get-BenchFiniteNumber $sample.EstimatedBytes 'JFR allocation weight';if($weight -lt 0){throw 'Negative allocation weight.'};$allocationBytes+=$weight}
         if($a.RealCommandHandler){
-            if(-not (Test-BenchDistributionEqual $a.EndToEndMs @($ops | ForEach-Object {$_.AckMs-$_.ReceivedMs}))){throw 'IRC end-to-end distribution differs from raw timestamps.'}
+            if(-not (Test-BenchDistributionEqual $a.EndToEndMs @($ops | ForEach-Object {$_.HandlerCompletedMs-$_.ReceivedMs}))){throw 'IRC handler end-to-end distribution differs from raw timestamps.'}
             foreach($stage in @(
                 @{Name='ReceiveToParse';From='ReceivedMs';To='ParsedMs'},@{Name='ParseToQueue';From='ParsedMs';To='QueuedMs'},
                 @{Name='QueueToDispatch';From='QueuedMs';To='DispatchedMs'},@{Name='DispatchToSubmit';From='DispatchedMs';To='SubmittedMs'},
-                @{Name='SubmitToWrite';From='SubmittedMs';To='WrittenMs'},@{Name='SubmitToAck';From='SubmittedMs';To='AckMs'})){
+                @{Name='SubmitToHandler';From='SubmittedMs';To='HandlerCompletedMs'})){
                 $observations=@($ops | ForEach-Object {$_.($stage.To)-$_.($stage.From)})
                 if(-not (Test-BenchDistributionEqual $a.LocalIRCStagesMs.($stage.Name) $observations)){throw ('IRC stage distribution differs from raw timestamps: '+$stage.Name)}
             }
+            $nightProbeTimes=@($ops | Where-Object {$_.Command -ceq '!night'} | ForEach-Object {$_.AckMs-$_.HandlerCompletedMs})
+            if(-not (Test-BenchDistributionEqual $a.LocalIRCStagesMs.HandlerToNightProbe $nightProbeTimes)){throw 'Night verification distribution differs from raw timestamps.'}
         }
         $uiValues=New-Object 'System.Collections.Generic.List[double]';$rawTimeouts=0;$previousQueued=-1.0;$previousTimedOut=$false
         foreach($probe in @($uiTrace)){
@@ -838,7 +851,7 @@ function Test-BenchHeapEvidence([string]$CaseDir,[string]$MonitorDir) {
             ([double]$uiTrace[-1].QueuedMs-[double]$uiTrace[0].QueuedMs) -lt $duration*900){throw 'Dispatcher probes do not cover the measured interval.'}
         if($a.DispatcherDeadlineMs -ne 2000 -or @($uiTrace).Count -ne $a.DispatcherProbeAttempts -or $rawTimeouts -ne $a.DispatcherProbeTimeouts -or
             -not (Test-BenchDistributionEqual $a.DispatcherLatencyMs $uiValues.ToArray()) -or
-            -not (Test-BenchDistributionEqual $a.CommandLatencyMs @($ops | ForEach-Object {$_.AckMs-$_.SubmittedMs}))){throw 'Claimed latency distributions/counts differ from raw observations.'}
+            -not (Test-BenchDistributionEqual $a.CommandLatencyMs @($ops | ForEach-Object {$_.HandlerCompletedMs-$_.SubmittedMs}))){throw 'Claimed latency distributions/counts differ from raw observations.'}
         $appMetrics=Get-BenchAppMonitorMetrics $os
         if($s.ObservedPings -ne $appMetrics.UiObserved){throw 'WM_NULL summary count differs from observed samples.'}
         # A timed-out probe takes two seconds before the usual one-second delay.

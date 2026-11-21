@@ -65,6 +65,7 @@ internal sealed class BenchOperation
     public string ID { get; set; } = "";
     public string Kind { get; set; } = "Workload";
     public string Command { get; set; } = "";
+    public string Viewer { get; set; } = "";
     public string TimeBasis { get; set; } = "Startup";
     public double ScheduledMs { get; set; }
     public double AttemptMs { get; set; }
@@ -77,11 +78,13 @@ internal sealed class BenchOperation
     public double? ParsedMs { get; set; }
     public double? QueuedMs { get; set; }
     public double? DispatchedMs { get; set; }
+    public double? HandlerCompletedMs { get; set; }
     public int? TokensCharged { get; set; }
     public bool? HandlerSucceeded { get; set; }
     public string? VerificationId { get; set; }
-    public double? LatencyMs => AckMs.HasValue && SubmittedMs.HasValue ? AckMs-SubmittedMs : null;
-    public double? EndToEndMs => AckMs.HasValue && ReceivedMs.HasValue ? AckMs-ReceivedMs : null;
+    public double? LatencyMs => HandlerCompletedMs.HasValue && SubmittedMs.HasValue ? HandlerCompletedMs-SubmittedMs : null;
+    public double? EndToEndMs => HandlerCompletedMs.HasValue && ReceivedMs.HasValue ? HandlerCompletedMs-ReceivedMs : null;
+    public double? VerificationLatencyMs => AckMs.HasValue && HandlerCompletedMs.HasValue ? AckMs-HandlerCompletedMs : null;
     internal TaskCompletionSource<int> Completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal TaskCompletionSource<bool> Finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
 }
@@ -100,6 +103,7 @@ internal sealed class BenchConsole
     {
         if (line.Contains("pausing", StringComparison.OrdinalIgnoreCase) || line.Contains("Server paused", StringComparison.OrdinalIgnoreCase))
             Interlocked.Increment(ref pauseLines);
+        if (!line.Contains("[tcb]", StringComparison.Ordinal)) return;
         Match m = Ack.Match(line);
         if (m.Success && int.TryParse(m.Groups["value"].Value, out int value) && pending.TryRemove(m.Groups["id"].Value, out var op))
         {
@@ -127,6 +131,7 @@ internal sealed class BenchConsole
             op.WrittenMs=Clock.Elapsed.TotalMilliseconds;
             int value=await op.Completion.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
             op.Result=value;
+            op.HandlerCompletedMs=Clock.Elapsed.TotalMilliseconds;
             op.Status=result || value==1 ? "Executed" : "Failed";
         }
         catch (OperationCanceledException) { op.Status="TimedOut"; }

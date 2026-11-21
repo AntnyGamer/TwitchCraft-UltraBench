@@ -308,13 +308,14 @@ function Read-ProcessSample([int]$PidValue, [double]$AtSeconds, [long]$ExpectedS
     finally { $proc.Dispose() }
 }
 function Sum-CompleteField($Objects, [string]$Property) {
-    $items = @($Objects | ForEach-Object { $_ })
-    if ($items.Count -eq 0) { return $null }
-    foreach ($item in $items) {
-        if ($null -eq $item -or $null -eq $item.$Property) { return $null }
-    }
     $total = 0.0
-    foreach ($item in $items) { $total += [double]$item.$Property }
+    $found = $false
+    foreach ($item in $Objects) {
+        if ($null -eq $item -or $null -eq $item.$Property) { return $null }
+        $total += [double]$item.$Property
+        $found = $true
+    }
+    if (-not $found) { return $null }
     return $total
 }
 function Get-Metric($Samples, [string]$Field) {
