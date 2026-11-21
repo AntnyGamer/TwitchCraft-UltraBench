@@ -38,6 +38,40 @@ jobs:
             if($counts[$command] -ne @($ops | Where-Object {$_.Command -ceq $command}).Count){throw ('Command mix count mismatch: '+$command)}
           }
           Write-Host 'PASS: 8 command counts match independently scanned data.'
+      - name: Verify single-pass monitor sum against original
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $tokens=$null;$errors=$null
+          $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'harness\TwitchCraftBench.ps1'),[ref]$tokens,[ref]$errors)
+          $definitions=@($ast.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Sum-CompleteField'},$true))
+          if($definitions.Count -ne 1){throw 'Missing monitor sum function'}
+          . ([scriptblock]::Create($definitions[0].Extent.Text))
+          function Old-Sum($Objects,[string]$Property) {
+            $items=@($Objects | ForEach-Object {$_})
+            if($items.Count -eq 0){return $null}
+            foreach($item in $items){if($null -eq $item -or $null -eq $item.$Property){return $null}}
+            $total=0.0
+            foreach($item in $items){$total+=[double]$item.$Property}
+            return $total
+          }
+          $single=@([pscustomobject]@{Cpu=5.25})
+          $multiple=@([pscustomobject]@{Cpu=5.25},[pscustomobject]@{Cpu=6.75})
+          $missing=@([pscustomobject]@{Cpu=5.25},[pscustomobject]@{Cpu=$null})
+          $list=[System.Collections.Generic.List[object]]::new();$list.Add($multiple[0]);$list.Add($multiple[1])
+          foreach($data in @(@(),$single,$multiple,$missing,@($null),$list)){
+            $old=Old-Sum $data Cpu
+            $new=Sum-CompleteField $data Cpu
+            if($null -eq $old){if($null -ne $new){throw 'Missing-value parity failed'}}
+            elseif($null -eq $new -or [Math]::Abs([double]$old-[double]$new) -gt 1e-12){throw 'Process sum parity failed'}
+          }
+          $watch=[Diagnostics.Stopwatch]::StartNew()
+          for($i=0;$i -lt 5000;$i++){[void](Old-Sum $single Cpu)}
+          $watch.Stop();$oldMs=$watch.Elapsed.TotalMilliseconds
+          $watch.Restart()
+          for($i=0;$i -lt 5000;$i++){[void](Sum-CompleteField $single Cpu)}
+          $watch.Stop()
+          Write-Host ('PASS: Monitor sum agrees on empty/missing/single/multi/generic-list values. Old 5000 sums: '+$oldMs+'ms; new: '+$watch.Elapsed.TotalMilliseconds+'ms.')
       - name: Existing report fixtures
         shell: powershell
         continue-on-error: true
