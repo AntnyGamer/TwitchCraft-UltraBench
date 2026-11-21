@@ -175,7 +175,7 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
         Add-SchedulerDiagnostics $a
         $lines.Add('Commands scheduled / attempted / written / executed / failed / timed out: '+$a.ScheduledCommands+' / '+$a.AttemptedCommands+' / '+$a.WrittenCommands+' / '+$a.ExecutedCommands+' / '+$a.FailedCommands+' / '+$a.TimedOutCommands+'. Executed rate: '+(F $a.AchievedCommandRate)+'/s; chat rate: '+(F $a.AchievedChatRate)+'/s. Maximum backlog: '+$a.MaxBacklog+'; missed deadlines: '+$a.MissedDeadlines+'; timing drift: '+(F $a.TimingDriftMs)+' ms.')
         $lines.Add('')
-        $lines.Add('Submission-to-Minecraft acknowledgment P50 / P95 / P99 / max: '+(F $a.CommandLatencyMs.P50)+' / '+(F $a.CommandLatencyMs.P95)+' / '+(F $a.CommandLatencyMs.P99)+' / '+(F $a.CommandLatencyMs.Max)+' ms.')
+        $lines.Add('Registered-handler dispatch-to-Minecraft-state verification P50 / P95 / P99 / max: '+(F $a.CommandLatencyMs.P50)+' / '+(F $a.CommandLatencyMs.P95)+' / '+(F $a.CommandLatencyMs.P99)+' / '+(F $a.CommandLatencyMs.Max)+' ms.')
         if($a.SchemaVersion -eq 5){
             $lines.Add('Minecraft '+$m.Players.MinecraftVersion+'; connected players: '+$a.PlayerCount+'; server-observed horizontal travel: '+(F $m.Players.ServerDistanceBlocks)+' blocks. Client CPU mean: '+(F $m.Players.NodeCpuCorePct)+' core %; resident memory mean: '+(F $m.Players.NodeWorkingMiB.Mean)+' MiB (separate from TwitchCraft/JVM).')
             if($m.Players.DamageProtectionVerified){
@@ -190,7 +190,7 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
                 $lines.Add('| '+$window.Phase+' | '+$window.Player+' | '+(F $window.FirstSeconds)+' | '+(F $window.LastSeconds)+' | '+$window.Deliveries+' |')
             }
         }
-        if($a.LocalIRCPath){$lines.Add('Synthetic local IRC end-to-end P50 / P95 / P99 / max: '+(F $a.EndToEndMs.P50)+' / '+(F $a.EndToEndMs.P95)+' / '+(F $a.EndToEndMs.P99)+' / '+(F $a.EndToEndMs.Max)+' ms. Stages are preserved in operations.json. This uses the real parser, command queue, dispatcher and a registered benchmark handler, starting at the line-receive boundary; it measures no Twitch socket/network delay or ordinary gameplay-handler cost.')}
+        if($a.RealCommandHandler){$lines.Add('Offline IRC end-to-end P50 / P95 / P99 / max: '+(F $a.EndToEndMs.P50)+' / '+(F $a.EndToEndMs.P95)+' / '+(F $a.EndToEndMs.P99)+' / '+(F $a.EndToEndMs.Max)+' ms. Stages are preserved in operations.json. This uses the real parser, command queue, registered !night gameplay handler, paid token handling and independently verified Minecraft state, starting at the line-receive boundary; no Twitch socket/network delay is measured.')}
         if($a.LocalIRCPath){
             $lines.Add('')
             $lines.Add('| Local IRC stage | P50 ms | P95 ms | P99 ms | Maximum ms |')
@@ -266,7 +266,7 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
         $lines.Add('')
         foreach($warning in @($validation.Warnings)){$lines.Add('- '+$warning)}
         $lines.Add('')
-        $rows.Add([pscustomobject]@{Source=$sourceId;Profile=$row.Profile;HeapGB=[int]$row.HeapGB;Workload=$row.Workload;Experiment=($(if($a.LocalIRCPath){'LocalIRC'}else{'Console'})+$(if($a.SchemaVersion -eq 5){' / '+$a.PlayerCount+' player(s) / '+$a.PlayerScenario+' / Minecraft '+$m.Players.MinecraftVersion}else{' / no players'}));Seconds=$a.RequestedSeconds;Repeat=$row.Repeat;JavaCpu=$m.JavaCpuCorePctWindows;PrivateMiB=$m.JavaPrivateMiB.Mean;HeapMiB=$m.HeapUsedMiB.Mean;TPS=$m.TPS.Mean;TickP95=$m.ObservedTickMs.P95;CommandP95=$a.CommandLatencyMs.P95;DispatcherTimeouts=$m.DispatcherTimeouts})
+        $rows.Add([pscustomobject]@{Source=$sourceId;Profile=$row.Profile;HeapGB=[int]$row.HeapGB;Workload=$row.Workload;Experiment=($(if($a.LocalIRCPath){'Focused registered IRC'}else{'Registered IRC'})+$(if($a.SchemaVersion -eq 5){' / '+$a.PlayerCount+' player(s) / '+$a.PlayerScenario+' / Minecraft '+$m.Players.MinecraftVersion}else{' / no players'}));Seconds=$a.RequestedSeconds;Repeat=$row.Repeat;JavaCpu=$m.JavaCpuCorePctWindows;PrivateMiB=$m.JavaPrivateMiB.Mean;HeapMiB=$m.HeapUsedMiB.Mean;TPS=$m.TPS.Mean;TickP95=$m.ObservedTickMs.P95;CommandP95=$a.CommandLatencyMs.P95;DispatcherTimeouts=$m.DispatcherTimeouts})
         if($null -ne $check){[void]$check.Verified.Add($label)}
     } catch {$lines.Add('- INVALID/MISSING '+$label+': '+$_.Exception.Message)}
 }}
