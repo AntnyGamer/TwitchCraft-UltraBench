@@ -172,7 +172,7 @@ public partial class TwitchCraft
         object? registeredCommandSmoke = null;
         int initialGameplayTokens = 0;
         int? finalGameplayTokens = null;
-        int gameplayNightCost = 0, gameplayWeatherCost = 0, expectedGameplayTokenSpend = 0;
+        int gameplayNightCost = 0, gameplayWeatherCost = 0, gameplayJohnnyCost = 0, expectedGameplayTokenSpend = 0;
         string daytimeQuery = "";
         int chat=0, missedDeadlines=0, missedChatDeadlines=0, maxBacklog=0, failures=0, javaPid=0;
         long javaTicks=0, startEpochMs=0, endEpochMs=0;
@@ -296,6 +296,7 @@ public partial class TwitchCraft
                 registeredCommandSmoke = await Runtime.BenchRegisteredCommandSmokeAsync(cts.Token);
             gameplayNightCost = Runtime.BenchNightCost;
             gameplayWeatherCost = Runtime.BenchWeatherCost;
+            gameplayJohnnyCost = Runtime.BenchJohnnyCost;
             expectedGameplayTokenSpend = Runtime.BenchExpectedTokenSpend(expected);
             initialGameplayTokens = Runtime.BenchPrepareGameplayWorkload(expectedGameplayTokenSpend);
             daytimeQuery = Runtime.BenchDaytimeQuery;
@@ -470,7 +471,8 @@ public partial class TwitchCraft
                     RequestedLowResourceMode=settings.LowResourceModeEnabled,RequestedMinHeapGB=2,
                     EffectiveTwitchLogLines=Runtime.MaxVisibleTwitchLogLines, RegisteredCommandSmoke=registeredCommandSmoke,
                     RealCommandHandler=true,GameplayCommand="Mixed",CommandMix=MainHandler.BenchCommandMix,
-                    GameplayNightCost=gameplayNightCost,GameplayWeatherCost=gameplayWeatherCost,
+                    GameplayNightCost=gameplayNightCost,GameplayWeatherCost=gameplayWeatherCost,GameplayJohnnyCost=gameplayJohnnyCost,
+                    MobInterval=MainHandler.BenchMobInterval,MobCountQuery=MainHandler.BenchJohnnyCountQuery,
                     ExpectedGameplayTokenSpend=expectedGameplayTokenSpend,
                     InitialGameplayTokens=initialGameplayTokens,FinalGameplayTokens=finalGameplayTokens,DaytimeQuery=daytimeQuery,
                     PhaseMode=phases?"FourPhase":"Fixed",ExpectedConsoleCommands=expected,ExpectedSyntheticChatLines=expectedChat,
@@ -502,7 +504,7 @@ public partial class TwitchCraft
                         FirstCommandMissAtMs=firstCommandMissAtMs, FirstChatMissAtMs=firstChatMissAtMs },
                     StartupMs=startupMs,ShutdownMs=shutdownMs,ShutdownGraceful=Runtime.BenchShutdownGraceful,JavaExitCode=Runtime.BenchJavaExitCode,
                     LocalIRCPath=localPath,RenderingFrameTimeMeasured=false,ConnectedPlayer=true,ChatSpikeRecovery=spike,
-                    WorkloadSource="Deterministic offline IRC mix through seven registered handlers, including !night and !weather; paid tokens, observed handler success and Minecraft verification probes; synthetic UI chat and connected players; no Twitch network",
+                    WorkloadSource="Deterministic offline IRC mix through eight registered handlers, with one !johnny mob spawn every 64 commands; paid tokens, observed handler success and independent Minecraft night/mob checks; synthetic UI chat and connected players; no Twitch network",
                     PlayerWorkloadSource="Real offline-authenticated loopback players; creative flight at altitude 320 on a 128-block square; stationary during four-phase idle/recovery. Console position probes verify server-observed movement. No combat, mining or rendering.",
                     Error=error
                 });
