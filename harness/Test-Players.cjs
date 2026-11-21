@@ -25,16 +25,11 @@ if (process.argv[2] === '--controller-fixture') {
 } else {
 const plan = { host: '127.0.0.1', port: 25597, count: 2, nonce: 'a'.repeat(32), version: '26.1', seconds: 120, fourPhase: false }
 test('supported version and exact private plan', () => { assert.equal(checkVersion('26.1').version, '26.1'); assert.equal(validateConfig(plan).count, 2) })
-test('26.3 requires native support in the installed Mineflayer version', () => {
+test('26.3 is a native protocol target', () => {
   const child = spawnSync(process.execPath, [require.resolve('./BenchPlayers.cjs'), '--check', '26.3'], { encoding: 'utf8' })
-  if (require('mineflayer/lib/version').testedVersions.includes('26.3')) {
-    assert.equal(child.status, 0, child.stderr)
-    assert.equal(JSON.parse(child.stdout).version, '26.3')
-    assert.equal(JSON.parse(child.stdout).protocol, 777)
-  } else {
-    assert.equal(child.status, 1)
-    assert.match(child.stderr, /Minecraft 26\.3 is not supported/)
-  }
+  assert.equal(child.status, 0, child.stderr)
+  assert.equal(JSON.parse(child.stdout).version, '26.3')
+  assert.equal(JSON.parse(child.stdout).protocol, 777)
 })
 test('reject unsupported version instead of protocol substitution', () => {
   assert.throws(() => checkVersion('26.999'), /not supported/)
