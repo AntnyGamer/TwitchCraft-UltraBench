@@ -9,7 +9,7 @@ namespace TwitchCraft_V1;
 
 public sealed partial class MainHandler
 {
-
+    private readonly AsyncLocal<BenchOperation?> _benchCurrentCommand = new();
     internal async Task<object> BenchRegisteredCommandSmokeAsync(CancellationToken ct)
     {
         const string viewer = "benchviewer";
@@ -53,32 +53,62 @@ public sealed partial class MainHandler
             ServerVerifiedMs = serverVerifiedMs, DaytimeTicks = daytime.Result, TokensCharged = startingBalance - balance };
     }
     private const string BenchViewer = "benchviewer";
-    internal int BenchGameplayCommandCost => Commands.ScaleCost(15, 1);
+    internal static readonly string[] BenchCommandMix =
+        ["!night", "!weather", "!help", "!playerlist", "!tokens", "!tokenleaderboard", "!tokenrank"];
+
+    internal static string BenchCommandAt(int index) => BenchCommandMix[index % BenchCommandMix.Length];
+    internal int BenchNightCost => Commands.ScaleCost(15, 1);
+    internal int BenchWeatherCost => Commands.ScaleCost(10, 1);
     internal string BenchDaytimeQuery => _minecraftVersionInfo?.DataPackFormatMajor >= 101
         ? "time query minecraft:day" : "time query daytime";
 
-    internal int BenchPrepareGameplayWorkload(int scheduledCommands)
+    private int BenchCommandCost(string command) => command switch
     {
-        int cost = BenchGameplayCommandCost;
-        if (scheduledCommands <= 0 || cost <= 0)
-            throw new InvalidDataException("Invalid registered command workload or token cost.");
-        int grant = checked(scheduledCommands * cost + 100);
+        "!night" => BenchNightCost,
+        "!weather" => BenchWeatherCost,
+        _ => 0
+    };
+
+    internal int BenchExpectedTokenSpend(int scheduledCommands)
+    {
+        int total = 0;
+        for (int i = 0; i < scheduledCommands; i++)
+            total = checked(total + BenchCommandCost(BenchCommandAt(i)));
+        return total;
+    }
+
+    internal int BenchPrepareGameplayWorkload(int expectedSpend)
+    {
+        if (BenchNightCost <= 0 || BenchWeatherCost <= 0)
+            throw new InvalidDataException("Real gameplay command prices must be positive.");
+        int grant = checked(expectedSpend + 100);
         if (Tokens.Award(BenchViewer, grant) != grant)
             throw new InvalidDataException("Could not pre-fund the isolated benchmark viewer.");
         return Tokens.GetBalance(BenchViewer);
     }
 
-    internal async Task<BenchOperation> BenchLocalIRCAsync(double due, CancellationToken ct, bool focusedPath)
+    // Injected observation at the real dispatch-finally boundary, before
+    // TwitchCraft clears its AsyncLocal command-success state.
+    internal void BenchObserveCommandResult(string name, bool succeeded)
+    {
+        BenchOperation? op = _benchCurrentCommand.Value;
+        if (op is not null && string.Equals(op.Command, "!" + name, StringComparison.OrdinalIgnoreCase))
+            op.HandlerSucceeded = succeeded;
+    }
+
+    internal async Task<BenchOperation> BenchLocalIRCAsync(double due, int commandIndex, CancellationToken ct, bool focusedPath)
     {
         var console = _benchConsole ?? throw new InvalidOperationException("Missing benchmark console.");
         var op = console.Create(focusedPath ? "LocalIRC" : "Workload", due);
-        op.Command = "!night";
+        string command = BenchCommandAt(commandIndex);
+        op.Command = command;
         console.Operations.Enqueue(op);
 
-        // No Twitch socket: the real parser, command queue, registered !night
-        // handler, paid-token transaction and Minecraft transport all run.
+        // The offline IRC frame exercises the genuine parser, queue, registered
+        // command, token transaction (when paid) and Minecraft transport (when used).
         var message = new IRCMessage();
-        string frame = "@mod=1;id=" + op.ID + " :benchviewer!benchviewer@localhost PRIVMSG #ultrabench :!night";
+        string frame = "@mod=1;id=" + op.ID +
+            " :benchviewer!benchviewer@localhost PRIVMSG #ultrabench :" + command;
         op.ReceivedMs = console.Clock.Elapsed.TotalMilliseconds;
         if (!message.TryParse(frame) || message.Command != "PRIVMSG" ||
             !ParsedCommand.TryMatchPrefix(message.Trailing, CommandPrefix, SecondaryCommandPrefix, out string prefix) ||
@@ -88,6 +118,7 @@ public sealed partial class MainHandler
         op.QueuedMs = console.Clock.Elapsed.TotalMilliseconds;
         if (!QueueCommand(async token =>
         {
+            _benchCurrentCommand.Value = op;
             try
             {
                 op.DispatchedMs = console.Clock.Elapsed.TotalMilliseconds;
@@ -95,22 +126,28 @@ public sealed partial class MainHandler
                 int before = Tokens.GetBalance(BenchViewer);
                 await DispatchAsync(message.Trailing, prefix, message.SenderLogin, true, token).ConfigureAwait(false);
                 op.TokensCharged = before - Tokens.GetBalance(BenchViewer);
-                if (op.TokensCharged != BenchGameplayCommandCost)
+                if (op.HandlerSucceeded != true || op.TokensCharged != BenchCommandCost(command))
                 {
                     op.Status = "Failed";
                     return;
                 }
 
-                // A paid handler returning proves only a successful send.
-                // Independently verify the resulting night state in Minecraft.
+                // Independently confirm Minecraft time after !night. For other
+                // handlers this query establishes server liveness, NOT weather
+                // or chat reply delivery (no Twitch socket is connected).
                 var check = await console.ExecuteAsync(BenchDaytimeQuery, "Verification", due, token, true).ConfigureAwait(false);
                 op.VerificationId = check.ID;
                 op.WrittenMs = check.WrittenMs;
                 op.AckMs = check.AckMs;
-                op.Result = check.Status == "Executed" && check.Result is >= 13000 and < 14000 ? 1 : 0;
+                op.Result = check.Status == "Executed" && check.Result is >= 0 and < 24000 &&
+                    (command != "!night" || check.Result is >= 13000 and < 14000) ? 1 : 0;
                 op.Status = op.Result == 1 ? "Executed" : "Failed";
             }
-            finally { op.Finished.TrySetResult(true); }
+            finally
+            {
+                _benchCurrentCommand.Value = null;
+                op.Finished.TrySetResult(true);
+            }
         }, message.Trailing, ct))
         {
             op.Status = "Rejected";
