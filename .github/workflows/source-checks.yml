@@ -59,6 +59,14 @@ jobs:
             if ($errors.Count -ne 0) { throw "PowerShell syntax errors in $($file.Name): $($errors -join '; ')" }
           }
 
+      - name: Run existing offline player evidence fixtures
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $folder = Join-Path $env:RUNNER_TEMP ('player-fixtures-' + $env:GITHUB_RUN_ID + '-' + $env:GITHUB_RUN_ATTEMPT)
+          & .\harness\Test-Players.ps1 -WorkFolder $folder
+          if (-not $?) { throw 'Offline player evidence fixtures failed' }
+
       - name: Check JavaScript and Python syntax
         shell: pwsh
         run: |
