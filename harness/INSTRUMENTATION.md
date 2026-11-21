@@ -82,8 +82,9 @@ handler success and, for paid commands, the committed token charge. There is no
 extra Minecraft success query for every payload. Only !night gets an independent
 daytime query; periodic heartbeat and player-position queries provide separate
 server evidence. Diagnostic/setup commands use distinct operation kinds and
-do not inflate payload counts. At most 16 handler tasks are pending; server
-diagnostic requests have five-second acknowledgment timeouts, and handler
+do not inflate payload counts. The scheduler permits at most 16 pending
+workload tasks, including tasks awaiting !night verification. Server
+diagnostic requests have five-second acknowledgment timeouts; handler
 completion is measured separately from Minecraft replies.
 
 UI line counts are calls to the synthetic UI log producer, not proof of rendered
