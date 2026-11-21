@@ -16,7 +16,7 @@ if (process.argv[2] === '--controller-fixture') {
     bot.settings = { viewDistance: options.viewDistance }
     bot.health = 20
     bot.registry = { effectsByName: { Resistance: { id: 10 } } }
-    bot.entity = { position: new Point(0, 320, 0), velocity: new Point(0, 0, 0), effects: { 10: { amplifier: 4 } } }
+    bot.entity = { position: new Point(0, 300, 0), velocity: new Point(0, 0, 0), effects: { 10: { amplifier: 4 } } }
     bot.creative = { startFlying () {}, async flyTo (position) { bot.entity.position = position; await new Promise(resolve => setTimeout(resolve, 50)) } }
     bot.end = () => bot.emit('end', 'fixture stopped')
     setImmediate(() => bot.emit('spawn'))
