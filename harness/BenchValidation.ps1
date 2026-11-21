@@ -533,7 +533,10 @@ function Test-BenchHeapEvidence([string]$CaseDir,[string]$MonitorDir) {
         $events=@(Read-BenchJsonLines (Join-Path $CaseDir 'jvm-events.jsonl'))
         $during=@($events | Where-Object {$_.EpochMs -ge $a.MeasureStartEpochMs -and $_.EpochMs -le $a.MeasureEndEpochMs})
         $os=@(Import-Csv -LiteralPath (Join-Path $MonitorDir 'samples.csv'))
-        if($a.SchemaVersion -notin @(4,5)){throw 'Audit schema predates independently validated delivery traces; start a fresh run.'}
+        if($a.SchemaVersion -ne 5 -or $a.RealCommandHandler -ne $true -or $a.GameplayCommand -cne '!night' -or
+            $a.GameplayCommandCost -le 0 -or $a.DaytimeQuery -cnotin @('time query daytime','time query minecraft:day')){
+            throw 'Only real registered gameplay commands are accepted; start a fresh run.'
+        }
         $sampleSchemas=@{}
         foreach($sample in $allSamples){
             $sampleSchema=1
@@ -577,7 +580,504 @@ function Test-BenchHeapEvidence([string]$CaseDir,[string]$MonitorDir) {
         $rate=if($a.Workload -eq 'Low'){1}elseif($a.Workload -eq 'Normal'){2}else{8}
         $chatRate=if($a.Workload -eq 'Low'){1}elseif($a.Workload -eq 'Normal'){20}else{100}
         $ops=@($ops | Sort-Object ScheduledMs)
-        $commands=@('time set day','weather clear','execute in minecraft:overworld run summon minecraft:zombie 0 80 0 {Tags:["tcb"],NoAI:1b,PersistenceRequired:1b}','kill @e[type=minecraft:zombie,tag=tcb]','list')
+        $verificationOps=@($allOps | Where-Object {$_.Kind -ceq 'Verification'})
+        $verificationById=@{}
+        foreach($verify in $verificationOps){
+            if([string]$verify.ID -cnotmatch '^tcb[1-9][0-9]*
+        for($index=0;$index -lt $ops.Count;$index++) {
+            $op=$ops[$index]
+            if([string]$op.ID -cnotmatch '^tcb[1-9][0-9]*$' -or $unique.ContainsKey([string]$op.ID)){$badDelivery++};$unique[[string]$op.ID]=$true
+            $due=if($a.ChatSpikeRecovery){
+                $cycle=[int][Math]::Floor($index / 80);$position=$index % 80
+                if($position -lt 30){(30000.0*$cycle)+($position*500.0)}
+                elseif($position -lt 70){(30000.0*$cycle)+15000+(($position-30)*125.0)}
+                else{(30000.0*$cycle)+20000+(($position-70)*1000.0)}
+            }elseif($a.PhaseMode -eq 'FourPhase'){if($index -lt 840){240000+$index*500.0}else{660000+($index-840)*125.0}}else{$index*1000.0/$rate}
+            $scheduled=Get-BenchFiniteNumber $op.ScheduledMs 'scheduled command time'
+            $attempt=Get-BenchFiniteNumber $op.AttemptMs 'command attempt time'
+            $submitted=Get-BenchFiniteNumber $op.SubmittedMs 'command submission time'
+            $written=Get-BenchFiniteNumber $op.WrittenMs 'command write time'
+            $ack=Get-BenchFiniteNumber $op.AckMs 'command acknowledgment time'
+            $latency=Get-BenchFiniteNumber $op.LatencyMs 'command latency'
+            $expectedKind=if($a.LocalIRCPath){'LocalIRC'}else{'Workload'}
+            $expectedCommand='!night'
+            if($op.TimeBasis -cne 'Measured' -or $op.Kind -cne $expectedKind -or $op.Command -cne $expectedCommand -or
+                [Math]::Abs($scheduled-$due) -gt .001 -or $attempt -lt $due-.001 -or $submitted -lt $attempt -or $written -lt $submitted -or
+                $written-$due -gt 250 -or $written -ge $duration*1000 -or $written -lt 0){$badDelivery++}
+            if($a.PhaseMode -eq 'FourPhase' -and (($index -lt 840 -and $written -ge 660000) -or $written -ge 1020000)){$badDelivery++}
+            if ($op.Status -cne 'Executed' -or $op.Result -ne 1 -or $ack -gt $duration*1000 -or $ack -lt $submitted -or
+                [Math]::Abs($latency-($ack-$submitted)) -gt .000001){$badProcessing++}
+            $verificationId=[string]$op.VerificationId
+            if(-not $verificationById.ContainsKey($verificationId) -or $linkedVerification.ContainsKey($verificationId)){$badProcessing++}
+            else {
+                $linkedVerification[$verificationId]=$true
+                $verification=$verificationById[$verificationId]
+                if($written -ne (Get-BenchFiniteNumber $verification.WrittenMs 'verification written') -or
+                    $ack -ne (Get-BenchFiniteNumber $verification.AckMs 'verification ack') -or
+                    (Get-BenchFiniteNumber $op.TokensCharged 'paid tokens') -ne $a.GameplayCommandCost){$badProcessing++}
+            }
+            if($a.RealCommandHandler){
+                $stages=@($attempt,(Get-BenchFiniteNumber $op.ReceivedMs 'IRC receive time'),(Get-BenchFiniteNumber $op.ParsedMs 'IRC parse time'),(Get-BenchFiniteNumber $op.QueuedMs 'IRC queue time'),(Get-BenchFiniteNumber $op.DispatchedMs 'IRC dispatch time'),$submitted,$ack)
+                for($stage=1;$stage -lt $stages.Count;$stage++){if($stages[$stage] -lt $stages[$stage-1]){$badProcessing++}}
+                if([Math]::Abs((Get-BenchFiniteNumber $op.EndToEndMs 'end-to-end latency')-($ack-$stages[1])) -gt .000001){$badProcessing++}
+            }
+        }
+        if(@($allOps | Where-Object {$_.Kind -cnotin @('Setup','Heartbeat','Boundary','Workload','LocalIRC','Verification','PlayerSetup','PlayerProbe')}).Count){$badDelivery++}
+        if($verificationOps.Count -ne $expected -or $linkedVerification.Count -ne $expected -or
+            (Get-BenchFiniteNumber $a.InitialGameplayTokens 'initial gameplay tokens') -
+            (Get-BenchFiniteNumber $a.FinalGameplayTokens 'final gameplay tokens') -ne $expected*$a.GameplayCommandCost){$badProcessing++}
+        if(@($chatTrace).Count -ne $duration){$badDelivery++}
+        $chatTotal=0;$chatLate=0
+        for($second=0;$second -lt @($chatTrace).Count;$second++){
+            $window=$chatTrace[$second]
+            $needed=if($a.ChatSpikeRecovery){$part=$second % 30;if($part -lt 15){20}elseif($part -lt 20){100}else{1}}elseif($a.PhaseMode -eq 'FourPhase'){if($second -lt 240 -or $second -ge 1020){0}elseif($second -lt 660){20}else{100}}else{$chatRate}
+            if($window.Second -ne $second -or $window.Count -ne $needed){$badDelivery++}
+            $chatTotal+=$window.Count;$chatLate+=$window.LateCount
+            if($needed -eq 0){if($null -ne $window.FirstMs -or $null -ne $window.LastMs -or $window.LateCount -ne 0){$badDelivery++};continue}
+            $first=Get-BenchFiniteNumber $window.FirstMs 'first chat time';$last=Get-BenchFiniteNumber $window.LastMs 'last chat time'
+            $minimum=Get-BenchFiniteNumber $window.MinLatenessMs 'minimum chat lateness';$maximum=Get-BenchFiniteNumber $window.MaxLatenessMs 'maximum chat lateness'
+            if($a.PhaseMode -eq 'FourPhase' -and (($second -lt 660 -and $last -ge 660000) -or $last -ge 1020000)){$badDelivery++}
+            if($minimum -lt -.001 -or $maximum -lt $minimum -or $maximum -gt 250 -or $first -lt $second*1000-.001 -or
+                $last -lt ($second*1000+($needed-1)*1000.0/$needed)-.001 -or $last -lt $first -or
+                $last -gt ($second+1)*1000+250 -or $last -ge $duration*1000 -or $window.LateCount -ne 0){$badDelivery++}
+        }
+        if($chatTotal -ne $expectedChat -or $chatLate -ne $a.MissedChatDeadlines){$badDelivery++}
+        $delivered=($ops.Count -eq $expected -and $badDelivery -eq 0 -and $a.ExpectedConsoleCommands -eq $expected -and
+            $a.ExpectedSyntheticChatLines -eq $expectedChat -and $a.SyntheticChatLines -eq $expectedChat -and
+            $a.ScheduledCommands -eq $expected -and $a.AttemptedCommands -eq $expected -and $a.WrittenCommands -eq $expected -and
+            $a.MissedDeadlines -eq 0 -and $a.MissedChatDeadlines -eq 0)
+        if(-not $delivered){$issues.Add('Workload scheduling/write/chat count, interval or deadline check failed.')}
+        $tickRates=New-Object 'System.Collections.Generic.List[double]';$tickGaps=0
+        foreach($beat in $beats){
+            $at=Get-BenchFiniteNumber $beat.AtMs 'heartbeat acknowledgment time'
+            $gameTick=Get-BenchFiniteNumber $beat.GameTick 'heartbeat game tick'
+            if($beat.Status -cne 'Executed' -or $at -lt 0 -or $at -gt $duration*1000+2500 -or
+                $gameTick -lt 0 -or $gameTick -ne [Math]::Floor($gameTick)){$tickGaps++}
+        }
+        for($i=1;$i -lt $beats.Count;$i++) {
+            $dt=([double]$beats[$i].AtMs-[double]$beats[$i-1].AtMs)/1000
+            $ticks=[double]$beats[$i].GameTick-[double]$beats[$i-1].GameTick
+            if($dt -le 0 -or $dt -gt 2.5 -or $ticks -le 0 -or $beats[$i].Status -ne 'Executed') {$tickGaps++;continue}
+            $tickRates.Add($ticks/$dt)
+        }
+        $processed=($delivered -and $badProcessing -eq 0 -and $a.ExecutedCommands -eq $expected -and $a.ConsoleCommands -eq $expected -and
+            $a.FailedCommands -eq 0 -and $a.TimedOutCommands -eq 0 -and $a.PendingCommands -eq 0 -and
+            $a.PauseLines -eq 0 -and $a.ForcedChunkVerified -eq $true -and
+            $beats.Count -ge [int]($a.RequestedSeconds*.8) -and $tickGaps -eq 0 -and
+            $beats[0].AtMs -le 1500 -and $beats[-1].AtMs -ge ($a.RequestedSeconds-1)*1000)
+        if(-not $processed){$issues.Add('Minecraft acknowledgment/ticking/forced-chunk coverage failed or a pause was detected.')}
+        $heapValid=$true
+        foreach($j in $samples) {
+            foreach($field in @('EpochMs','MonotonicNs','ProcessCpuNs','GcCount','GcCollectionMs','HeapUsedBytes','HeapCommittedBytes','HeapMaxBytes','JfrFlushes')){
+                if((Get-BenchFiniteNumber $j.$field ('JVM '+$field)) -lt 0){throw ('Negative JVM '+$field)}
+            }
+            if($j.GcCount -lt 0 -or $j.GcCollectionMs -lt 0 -or $j.ProcessCpuNs -lt 0){throw 'Required JVM CPU/GC counters are undefined; missing data is not zero.'}
+            if ($j.Pid -ne $a.JavaPid -or $j.HeapUsedBytes -lt 0 -or $j.HeapUsedBytes -gt $j.HeapCommittedBytes -or
+                $j.HeapCommittedBytes -gt $j.HeapMaxBytes -or $j.HeapMaxBytes -lt ($a.HeapGB*1GB*.98) -or
+                $j.HeapMaxBytes -gt ($a.HeapGB*1GB*1.02) -or $j.HeapCommittedBytes -lt (2GB*.98)) {$heapValid=$false}
+        }
+        $requestedView=if($a.Profile -eq 'Minimum'){2}elseif($a.Profile -eq 'Maximum'){32}else{12}
+        $requestedSim=if($a.Profile -eq 'Minimum'){2}elseif($a.Profile -eq 'Maximum'){32}else{10}
+        $effective=@{}
+        foreach($line in [IO.File]::ReadAllLines((Join-Path $CaseDir 'effective-server.properties.txt'))){
+            if($line -match '^(view-distance|simulation-distance)=([0-9]+)$'){
+                if($effective.ContainsKey($Matches[1])){throw 'Duplicate effective server property.'}
+                $effective[$Matches[1]]=[int]$Matches[2]
+            }
+        }
+        $configProof=($a.RequestedMinHeapGB -eq 2 -and $a.RequestedViewDistance -eq $requestedView -and $a.RequestedSimulationDistance -eq $requestedSim -and
+            $a.RequestedLowResourceMode -eq ($a.Profile -in @('Minimum','LowResource')) -and
+            $effective.Count -eq 2 -and $effective['view-distance'] -ge 1 -and $effective['view-distance'] -le 32 -and
+            $effective['simulation-distance'] -ge 1 -and $effective['simulation-distance'] -le 32 -and
+            $a.EffectiveViewDistance -eq $effective['view-distance'] -and $a.EffectiveSimulationDistance -eq $effective['simulation-distance'])
+        $configuration=($configProof -and $a.StartupPropertiesVerified -eq $true -and $heapValid -and $identity.Pid -eq $a.JavaPid -and
+            @($identity.InputArguments) -ccontains '-Xms2G' -and @($identity.InputArguments) -ccontains ('-Xmx'+$a.HeapGB+'G') -and
+            $null -ne $a.EffectiveViewDistance -and $null -ne $a.EffectiveSimulationDistance -and
+            $tree.Count -ge 2 -and $tree[0].Pid -eq $a.JavaPid -and $tree[0].StartUtcTicks -eq $a.JavaStartUtcTicks -and
+            $tree[-1].Pid -eq $s.AppProcessId -and $tree[-1].StartUtcTicks -eq $s.AppProcessStartUtcTicks)
+        if(-not $configuration){$issues.Add('Actual JVM heap/identity/effective server settings were not independently established.')}
+        if ($a.EffectiveViewDistance -ne $a.RequestedViewDistance -or $a.EffectiveSimulationDistance -ne $a.RequestedSimulationDistance) {$warnings.Add('Minecraft clamped or changed the requested chunk distances; compare both requested and effective values.')}
+        if($samples.Count -lt [int]($a.RequestedSeconds*.9)){throw 'Insufficient in-JVM telemetry coverage.'}
+        if(@($samples | Where-Object {$_.Pid -ne $a.JavaPid}).Count -gt 0){throw 'JVM telemetry identity mismatch.'}
+        $jFirst=$samples[0];$jLast=$samples[-1]
+        $span=([double]$jLast.MonotonicNs-$jFirst.MonotonicNs)/1e9
+        if($span -lt ($a.RequestedSeconds*.9)){throw 'JVM CPU/heap time coverage below 90 percent.'}
+        for($i=1;$i -lt $samples.Count;$i++){
+            $monoMs=([double]$samples[$i].MonotonicNs-$samples[$i-1].MonotonicNs)/1e6
+            $wallMs=[double]$samples[$i].EpochMs-$samples[$i-1].EpochMs
+            if($monoMs -le 0 -or $monoMs -gt 2500){throw 'In-JVM monotonic telemetry gap exceeded 2.5 seconds or regressed.'}
+            if($samples[$i].ProcessCpuNs -lt $samples[$i-1].ProcessCpuNs -or $samples[$i].GcCount -lt $samples[$i-1].GcCount -or $samples[$i].GcCollectionMs -lt $samples[$i-1].GcCollectionMs){throw 'Cumulative JVM CPU/GC counters regressed.'}
+            if([Math]::Abs($wallMs-$monoMs) -gt 500){throw 'Wall clock changed during measurement; event/window alignment is unreliable.'}
+            $wallSpanMs=[double]$samples[$i].EpochMs-$jFirst.EpochMs
+            $monoSpanMs=([double]$samples[$i].MonotonicNs-$jFirst.MonotonicNs)/1e6
+            if([Math]::Abs($wallSpanMs-$monoSpanMs) -gt 500){throw 'Cumulative wall/monotonic clock drift exceeded 500 ms; event/window alignment is unreliable.'}
+        }
+        $jCpu=([double]$jLast.ProcessCpuNs-$jFirst.ProcessCpuNs)/1e9/$span*100
+        $osValid=@($os | Where-Object { -not [string]::IsNullOrWhiteSpace($_.JavaCpuTimeTicks) -and $_.JavaCount -eq '1' -and $_.JavaMetricsComplete -eq 'True'})
+        if($osValid.Count -lt [int]($a.RequestedSeconds*.9)){throw 'Windows Java counter coverage below 90 percent.'}
+        if($os.Count -ne $s.SampleCount){throw 'Monitor sample count differs from its CSV.'}
+        # Independently derive the app average from every raw counter, just as
+        # Java CPU is checked below. A claimed summary is not counter evidence.
+        $counterRateVersion=1
+        if($s.PSObject.Properties.Name -contains 'ProcessCounterRateVersion'){
+            $counterRateVersion=Get-BenchFiniteNumber $s.ProcessCounterRateVersion 'process counter rate version'
+            if($counterRateVersion -notin @(1,2)){throw 'Unknown process counter rate version.'}
+        }
+        if($counterRateVersion -eq 1){$warnings.Add('Legacy process CPU and I/O sample rates were rounded to whole numbers. The app CPU time-weighted average is independently recomputed from unrounded cumulative counters; use a fresh run for precise sample/phase rates.')}
+        $previousAppTime=$null;$previousAppCpu=$null;$appRateCount=0
+        foreach($sample in $os){
+            $time=Get-BenchFiniteNumber $sample.AppCpuReadMonotonicTicks 'app CPU timestamp'
+            $cpu=Get-BenchFiniteNumber $sample.AppCpuTimeTicks 'app CPU clock'
+            $elapsed=($time-$anchor)/$frequency
+            if($sample.AppPid -ne $s.AppProcessId -or $cpu -lt 0 -or $time -le 0 -or
+                $elapsed -lt -.05 -or $elapsed -gt $duration+.5 -or
+                [Math]::Abs((Get-BenchFiniteNumber $sample.ElapsedS 'monitor elapsed time')-$elapsed) -gt .5){throw 'App CPU sample identity/window is inconsistent.'}
+            if($null -ne $previousAppTime){
+                $dt=($time-$previousAppTime)/$frequency
+                if($dt -le .01 -or $dt -gt 2.5 -or $cpu -lt $previousAppCpu){throw 'App CPU counters regressed, duplicated or contain a coverage gap.'}
+                $rate=Get-BenchFiniteNumber $sample.AppCpuCorePct 'app CPU rate'
+                $expectedRate=($cpu-$previousAppCpu)/1e7/$dt*100
+                if($counterRateVersion -eq 1){$expectedRate=[Math]::Round($expectedRate)}
+                if([Math]::Abs($rate-$expectedRate) -gt .000001){throw 'App CPU sample rate differs from its cumulative counters.'}
+                $appRateCount++
+            } elseif(-not [string]::IsNullOrWhiteSpace([string]$sample.AppCpuCorePct)){throw 'First app CPU sample has no preceding counter for its claimed rate.'}
+            $previousAppTime=$time;$previousAppCpu=$cpu
+        }
+        $appSpan=([double]$os[-1].AppCpuReadMonotonicTicks-[double]$os[0].AppCpuReadMonotonicTicks)/$frequency
+        if($appSpan -lt $duration*.9){throw 'App CPU time span covers less than 90 percent of the requested interval.'}
+        $appCpu=([double]$os[-1].AppCpuTimeTicks-[double]$os[0].AppCpuTimeTicks)/1e7/$appSpan*100
+        $monitorDuration=Get-BenchFiniteNumber $s.DurationSeconds 'monitor duration'
+        if($monitorDuration -le 0){throw 'Monitor duration must be positive.'}
+        $appCoverage=[Math]::Min(100.0,100.0*$appSpan/$monitorDuration)
+        if($s.Metrics.AppCpuWeightedCounterPairs -ne $os.Count -or $s.Metrics.AppCpuCorePct.Count -ne $appRateCount -or
+            [Math]::Abs((Get-BenchFiniteNumber $s.Metrics.AppCpuCorePctTimeWeighted 'app CPU average')-$appCpu) -gt .000001 -or
+            [Math]::Abs((Get-BenchFiniteNumber $s.Metrics.AppCpuWeightedCoverageSeconds 'app CPU coverage seconds')-$appSpan) -gt .000001 -or
+            [Math]::Abs((Get-BenchFiniteNumber $s.Metrics.AppCpuWeightedCoveragePct 'app CPU coverage percent')-$appCoverage) -gt .05){throw 'Claimed app CPU average/coverage differs from raw observations.'}
+        $previousTime=$null;$previousCpu=$null
+        foreach($sample in $osValid){
+            $time=Get-BenchFiniteNumber $sample.JavaCpuReadMonotonicTicks 'Windows CPU timestamp'
+            $cpu=Get-BenchFiniteNumber $sample.JavaCpuTimeTicks 'Windows CPU clock'
+            $elapsed=($time-$anchor)/$frequency
+            if($sample.JavaPid -ne $a.JavaPid -or $sample.JavaStartUtcTicks -ne $a.JavaStartUtcTicks -or
+                $sample.AppPid -ne $s.AppProcessId -or $elapsed -lt -.05 -or $elapsed -gt $duration+.5 -or $cpu -lt 0){throw 'Windows sample identity/window is inconsistent.'}
+            if([Math]::Abs((Get-BenchFiniteNumber $sample.ElapsedS 'monitor elapsed time')-$elapsed) -gt .5){throw 'Monitor elapsed time disagrees with CPU timestamp.'}
+            if($null -ne $previousTime -and ($time -le $previousTime -or ($time-$previousTime)/$frequency -gt 2.5 -or $cpu -lt $previousCpu)){throw 'Windows CPU samples regressed, duplicated or contain a coverage gap.'}
+            foreach($memory in @('JavaPrivateMB','JavaWorkingMB')){if((Get-BenchFiniteNumber $sample.$memory $memory) -lt 0){throw 'Negative process memory.'}}
+            $previousTime=$time;$previousCpu=$cpu
+        }
+        $osSpan=([double]$osValid[-1].JavaCpuReadMonotonicTicks-[double]$osValid[0].JavaCpuReadMonotonicTicks)/[Diagnostics.Stopwatch]::Frequency
+        if($osSpan -lt $duration*.9){throw 'Windows CPU time span covers less than 90 percent of the requested interval.'}
+        $osCpu=([double]$osValid[-1].JavaCpuTimeTicks-[double]$osValid[0].JavaCpuTimeTicks)/1e7/$osSpan*100
+        $private=Get-BenchDistribution ($osValid | ForEach-Object {[double]$_.JavaPrivateMB})
+        $resident=Get-BenchDistribution ($osValid | ForEach-Object {[double]$_.JavaWorkingMB})
+        $committed=Get-BenchDistribution ($samples | ForEach-Object {$_.HeapCommittedBytes/1MB})
+        if(-not $heapValid -or $resident.Mean -lt 64 -or $private.Mean -lt [Math]::Max(128.0,$committed.Mean*.5)) {throw 'Implausible Windows Java memory counters relative to the independently measured heap.'}
+        if($jCpu -lt 0 -or $osCpu -lt 0 -or [Math]::Abs($jCpu-$osCpu) -gt [Math]::Max(3.0,.15*$jCpu)) {throw 'Windows CPU counters disagree with the JVM OS MXBean CPU clock.'}
+        $tickTimes=@($samples | ForEach-Object {$_.ObservedTickMs})
+        foreach($tick in $tickTimes){if((Get-BenchFiniteNumber $tick 'tick duration') -le 0){throw 'Invalid native tick duration.'}}
+        foreach($sample in $samples){
+            if($sample.JfrReady -isnot [bool] -or $sample.JfrClosed -isnot [bool] -or $sample.JfrReady -ne $true -or $sample.JfrClosed -ne $false){throw 'JFR recording was not live throughout measurement.'}
+        }
+        if($samples[-1].JfrFlushes -le $samples[0].JfrFlushes){throw 'JFR consumer never flushed during measurement.'}
+        if(@($events | Where-Object {$_.Kind -eq 'RecordingReady' -and $_.GcPauseEvent -eq $true -and $_.AllocationEvent -eq $true -and $_.Pid -eq $a.JavaPid -and $_.EpochMs -le $a.MeasureStartEpochMs}).Count -ne 1){throw 'Actual JFR metadata readiness is missing.'}
+        foreach($event in $events){if($event.Pid -ne $a.JavaPid){throw 'JFR/GC event belongs to another JVM.'}}
+        if($tickTimes.Count -lt [int]($a.RequestedSeconds*10)){throw 'Native Minecraft JMX tick-duration coverage is missing/insufficient for this server version.'}
+        $capability=@($events | Where-Object {$_.Kind -eq 'Capability' -and $_.Jfr -eq $true}).Count -gt 0
+        if(-not $capability -or @($events | Where-Object {$_.Kind -eq 'JfrError'}).Count -gt 0){throw 'JVM GC pause recording was unavailable or failed.'}
+        if(@($during | Where-Object {$_.Kind -eq 'SamplerError'}).Count -gt 0){throw 'JVM diagnostics reported errors during measurement.'}
+        $pauses=@($events | Where-Object {$_.Kind -eq 'GCPause' -and $_.StartEpochMs -ge $a.MeasureStartEpochMs -and $_.StartEpochMs -le $a.MeasureEndEpochMs})
+        $allocated=@($events | Where-Object {$_.Kind -eq 'AllocationSample' -and $_.StartEpochMs -ge $a.MeasureStartEpochMs -and $_.StartEpochMs -le $a.MeasureEndEpochMs})
+        foreach($pause in $pauses){if((Get-BenchFiniteNumber $pause.DurationMs 'JFR pause duration') -lt 0){throw 'Negative JFR pause duration.'}}
+        $allocationBytes=0.0;foreach($sample in $allocated){$weight=Get-BenchFiniteNumber $sample.EstimatedBytes 'JFR allocation weight';if($weight -lt 0){throw 'Negative allocation weight.'};$allocationBytes+=$weight}
+        if($a.RealCommandHandler){
+            if(-not (Test-BenchDistributionEqual $a.EndToEndMs @($ops | ForEach-Object {$_.AckMs-$_.ReceivedMs}))){throw 'IRC end-to-end distribution differs from raw timestamps.'}
+            foreach($stage in @(
+                @{Name='ReceiveToParse';From='ReceivedMs';To='ParsedMs'},@{Name='ParseToQueue';From='ParsedMs';To='QueuedMs'},
+                @{Name='QueueToDispatch';From='QueuedMs';To='DispatchedMs'},@{Name='DispatchToSubmit';From='DispatchedMs';To='SubmittedMs'},
+                @{Name='SubmitToWrite';From='SubmittedMs';To='WrittenMs'},@{Name='SubmitToAck';From='SubmittedMs';To='AckMs'})){
+                $observations=@($ops | ForEach-Object {$_.($stage.To)-$_.($stage.From)})
+                if(-not (Test-BenchDistributionEqual $a.LocalIRCStagesMs.($stage.Name) $observations)){throw ('IRC stage distribution differs from raw timestamps: '+$stage.Name)}
+            }
+        }
+        $uiValues=New-Object 'System.Collections.Generic.List[double]';$rawTimeouts=0;$previousQueued=-1.0;$previousTimedOut=$false
+        foreach($probe in @($uiTrace)){
+            $queued=Get-BenchFiniteNumber $probe.QueuedMs 'dispatcher enqueue time'
+            if($queued -lt 0 -or $queued -ge $duration*1000 -or $queued -le $previousQueued){throw 'Dispatcher trace timestamps are invalid.'}
+            if($previousQueued -ge 0 -and $queued-$previousQueued -gt 3500){throw 'Dispatcher probe coverage gap exceeded 3.5 seconds.'}
+            if($previousTimedOut -and $queued-$previousQueued -lt 1999){throw 'Dispatcher probe began before the prior deadline could expire.'}
+            $previousQueued=$queued
+            $previousTimedOut=$probe.Status -ceq 'TimedOut'
+            if($previousTimedOut){$rawTimeouts++;if($null -ne $probe.LatencyMs){throw 'Censored UI timeout has a fabricated latency.'}}
+            elseif($probe.Status -ceq 'Completed'){$delay=Get-BenchFiniteNumber $probe.LatencyMs 'dispatcher delay';if($delay -lt 0 -or $delay -gt $a.DispatcherDeadlineMs+50){throw 'Invalid dispatcher delay.'};$uiValues.Add($delay)}
+            else{throw 'Unknown dispatcher probe status.'}
+        }
+        if($uiTrace.Count -lt 2 -or [double]$uiTrace[0].QueuedMs -gt 1500 -or
+            [double]$uiTrace[-1].QueuedMs -lt $duration*1000-3500 -or
+            ([double]$uiTrace[-1].QueuedMs-[double]$uiTrace[0].QueuedMs) -lt $duration*900){throw 'Dispatcher probes do not cover the measured interval.'}
+        if($a.DispatcherDeadlineMs -ne 2000 -or @($uiTrace).Count -ne $a.DispatcherProbeAttempts -or $rawTimeouts -ne $a.DispatcherProbeTimeouts -or
+            -not (Test-BenchDistributionEqual $a.DispatcherLatencyMs $uiValues.ToArray()) -or
+            -not (Test-BenchDistributionEqual $a.CommandLatencyMs @($ops | ForEach-Object {$_.AckMs-$_.SubmittedMs}))){throw 'Claimed latency distributions/counts differ from raw observations.'}
+        $appMetrics=Get-BenchAppMonitorMetrics $os
+        if($s.ObservedPings -ne $appMetrics.UiObserved){throw 'WM_NULL summary count differs from observed samples.'}
+        # A timed-out probe takes two seconds before the usual one-second delay.
+        # Count that verified coverage, but do not infer latency for a timeout.
+        $dispatcherCoverage=$uiTrace.Count+2*$rawTimeouts
+        $measurements=($s.JavaTargetPid -eq $a.JavaPid -and $s.JavaTargetStartUtcTicks -eq $a.JavaStartUtcTicks -and
+            $s.Metrics.AppCpuCorePct.Count -ge [int]($a.RequestedSeconds*.9) -and $s.Metrics.AppCpuWeightedCoveragePct -ge 90 -and
+            $s.ObservedPings -ge [int]($a.RequestedSeconds*.9) -and $dispatcherCoverage -ge [int]($a.RequestedSeconds*.8))
+        if(-not $measurements){$issues.Add('Required process/UI measurements did not cover the workload.')}
+        $metrics=[pscustomobject]@{
+            AppResidentMiB=$appMetrics.AppResidentMiB;AppPrivateMiB=$appMetrics.AppPrivateMiB
+            UiPingMs=$appMetrics.UiPingMs;UiFailureRatePct=$appMetrics.UiFailureRatePct
+            DispatcherTimeouts=$rawTimeouts;DispatcherAttempts=$uiTrace.Count
+            DispatcherTimeoutRatePct=(100.0*$rawTimeouts/$uiTrace.Count)
+            DispatcherLatencyMs=$(if($rawTimeouts -eq 0){Get-BenchDistribution $uiValues.ToArray()}else{$null})
+            JavaCpuCorePctWindows=$osCpu;JavaCpuCorePctJvm=$jCpu;JavaPrivateMiB=$private;JavaResidentMiB=$resident
+            HeapUsedMiB=(Get-BenchDistribution ($samples | ForEach-Object {$_.HeapUsedBytes/1MB}));HeapCommittedMiB=$committed
+            HeapMaxMiB=($jLast.HeapMaxBytes/1MB);HeapUsedPctMax=(Get-BenchDistribution ($samples | ForEach-Object {100.0*$_.HeapUsedBytes/$_.HeapMaxBytes}))
+            JvmSamples=$samples.Count;JvmCoverageSeconds=$span
+            JavaGCCollections=($jLast.GcCount-$jFirst.GcCount);JavaGCCollectionsPerMinute=($jLast.GcCount-$jFirst.GcCount)*60/$span
+            JavaGCCollectionTimeMs=($jLast.GcCollectionMs-$jFirst.GcCollectionMs)
+            JavaGCPauseMs=(Get-BenchDistribution ($pauses | ForEach-Object {$_.DurationMs}));JavaLongPausesOver200Ms=@($pauses | Where-Object {$_.DurationMs -gt 200}).Count
+            AllocationEstimatedMiBPerSecond=$(if($allocated.Count -gt 0){$allocationBytes/1MB/$a.ActualSeconds}else{$null})
+            TPS=(Get-BenchDistribution $tickRates.ToArray());ObservedTickMs=(Get-BenchDistribution $tickTimes)
+            ObservedTickOverruns50Ms=@($tickTimes | Where-Object {$_ -gt 50}).Count;LowTpsIntervals=@($tickRates | Where-Object {$_ -lt 18}).Count
+            TickMethod='Minecraft JMX long[] nanoseconds; changed ring slots, not an exhaustive trace. TPS from acknowledged game-time deltas.'
+        }
+        $warnings.Add('Allocation is a low-rate JFR sample estimate, not exact allocated bytes. GC collection time and JFR stop-the-world pauses are separate.')
+        if($a.SchemaVersion -eq 5) {
+            $playerMetrics=Test-BenchPlayerEvidence $CaseDir $a $allOps
+            $metrics | Add-Member -NotePropertyName Players -NotePropertyValue $playerMetrics
+            $warnings.Add('Connected creative-flight player simulation was measured. No human client rendering, combat, mining or Twitch network traffic was measured. Node.js adds separate host CPU/memory load.')
+        } else {$warnings.Add('Historical console-only case: no connected player or gameplay was measured.')}
+    } catch {$issues.Add($_.Exception.Message);$measurements=$false}
+    return [pscustomobject]@{SchemaVersion=1;Valid=($execution -and $delivered -and $processed -and $configuration -and $measurements -and $issues.Count -eq 0);
+        ExecutionSucceeded=$execution;WorkloadDelivered=$delivered;MinecraftProcessed=$processed;ConfigurationApplied=$configuration;RequiredMeasurementsValid=$measurements;
+        Issues=$issues.ToArray();Warnings=$warnings.ToArray();Metrics=$metrics}
+}
+function Write-BenchEvidenceManifest([string]$CaseDir) {
+    $names=@('audit.json','operations.json','heartbeats.json','jvm-identity.json','jvm-samples.jsonl','jvm-events.jsonl','java-process-tree.json','validation.json','effective-server.properties.txt','chat-windows.json','dispatcher-probes.json')
+    $a=Get-Content -LiteralPath (Join-Path $CaseDir 'audit.json') -Raw | ConvertFrom-Json
+    if($a.SchemaVersion -eq 5){$names+=@('player-plan.json','player-process.json','player-events.jsonl','player-samples.json','player-summary.json','player-stderr.txt')}
+    $lines=@();foreach($name in $names){$path=Join-Path $CaseDir $name;if(Test-Path -LiteralPath $path -PathType Leaf){$lines+=((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash+'  '+$name)}}
+    [IO.File]::WriteAllLines((Join-Path $CaseDir 'evidence-sha256.txt'),[string[]]$lines)
+}
+function Test-BenchEvidenceManifest([string]$CaseDir,[string]$ExpectedHash) {
+    $manifest=Join-Path $CaseDir 'evidence-sha256.txt'
+    if($ExpectedHash -notmatch '^[A-Fa-f0-9]{64}$' -or (Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash -ine $ExpectedHash){return $false}
+    $seen=@{}
+    foreach($line in [IO.File]::ReadAllLines($manifest)) {
+        if($line -cnotmatch '^([A-Fa-f0-9]{64})  ([a-z0-9.-]+)$'){return $false}
+        $hash=$Matches[1];$name=$Matches[2]
+        if($seen.ContainsKey($name)){return $false};$seen[$name]=$true
+        if((Get-FileHash -LiteralPath (Join-Path $CaseDir $name) -Algorithm SHA256).Hash -ine $hash){return $false}
+    }
+    foreach($required in @('audit.json','operations.json','heartbeats.json','jvm-identity.json','jvm-samples.jsonl','jvm-events.jsonl','java-process-tree.json','validation.json','effective-server.properties.txt','chat-windows.json','dispatcher-probes.json')){if(-not $seen.ContainsKey($required)){return $false}}
+    $a=Get-Content -LiteralPath (Join-Path $CaseDir 'audit.json') -Raw | ConvertFrom-Json
+    if($a.SchemaVersion -eq 5){foreach($name in @('player-plan.json','player-process.json','player-events.jsonl','player-samples.json','player-summary.json','player-stderr.txt')){if(-not $seen.ContainsKey($name)){return $false}}}
+    return $true
+}
+function Assert-BenchBuildFingerprint([string]$SyntheticFolder,[string]$ToolRoot) {
+    $published=Join-Path $SyntheticFolder 'app'
+    $saved=Get-Content -Encoding UTF8 -LiteralPath (Join-Path $SyntheticFolder 'instrumented-build-fingerprint.json') -Raw | ConvertFrom-Json
+    $entries=New-Object 'System.Collections.Generic.List[string]'
+    $prefix=[IO.Path]::GetFullPath($published).TrimEnd([char[]]@('\','/'))
+    foreach($file in @(Get-ChildItem -LiteralPath $published -Recurse -File -ErrorAction Stop | Sort-Object FullName)) {
+        $relative=$file.FullName.Substring($prefix.Length).TrimStart([char[]]@('\','/')).Replace('\','/').ToLowerInvariant()
+        $entries.Add($relative+'|'+(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash)
+    }
+    foreach($name in @('Run-SyntheticBench.ps1','TwitchCraftBench.ps1','BenchInjection.cs.txt','BenchDiagnostics.cs.txt','BenchAutoHeap.cs.txt','BenchUi.cs.txt','BenchEvidence.cs.txt','BenchLocalPath.cs.txt','BenchPlayers.cs.txt','BenchPlayers.cjs','package.json','package-lock.json','BenchPlayerValidation.ps1','Setup-Players.ps1','BenchJvmAgent.jar','BenchValidation.ps1','PLAYER-RUNTIME.sha256','PLAYER-RUNTIME-SOURCES.json')) {
+        $entries.Add('harness/'+$name.ToLowerInvariant()+'|'+(Get-FileHash -LiteralPath (Join-Path $ToolRoot $name) -Algorithm SHA256).Hash)
+    }
+    if($saved.SchemaVersion -ne 1 -or ($saved.Files -join "`n") -cne ($entries.ToArray() -join "`n")) {
+        throw 'Instrumented build/harness fingerprint mismatch. Rebuild a fresh isolated copy; do not mix changed instrumentation with saved results.'
+    }
+}
+function Assert-BenchRuntimeFingerprint([string]$CaseDir,[string]$OutputFolder) {
+    $identity=Get-Content -Encoding UTF8 -LiteralPath (Join-Path $CaseDir 'jvm-identity.json') -Raw | ConvertFrom-Json
+    $tree=Get-Content -Encoding UTF8 -LiteralPath (Join-Path $CaseDir 'java-process-tree.json') -Raw | ConvertFrom-Json
+    if([string]$tree[0].ExecutableSha256 -notmatch '^[A-Fa-f0-9]{64}$'){throw 'Actual JVM executable fingerprint is missing.'}
+    $current=[ordered]@{JavaVersion=[string]$identity.JavaVersion;JavaHome=[string]$identity.JavaHome;ExecutableSha256=[string]$tree[0].ExecutableSha256}
+    $path=Join-Path $OutputFolder 'java-runtime-fingerprint.json'
+    if(Test-Path -LiteralPath $path){
+        $old=Get-Content -Encoding UTF8 -LiteralPath $path -Raw | ConvertFrom-Json
+        if($old.JavaVersion -cne $current.JavaVersion -or $old.JavaHome -ine $current.JavaHome -or $old.ExecutableSha256 -ine $current.ExecutableSha256){throw 'Actual JVM changed between cases/resume; start a fresh run rather than mix runtimes.'}
+    } else {
+        [IO.File]::WriteAllText($path+'.tmp',($current | ConvertTo-Json))
+        [IO.File]::Move($path+'.tmp',$path)
+    }
+}
+function Assert-BenchAgentPackage([string]$ToolRoot) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $jar=[IO.Compression.ZipFile]::OpenRead((Join-Path $ToolRoot 'BenchJvmAgent.jar'))
+    try {
+        $entry=$jar.GetEntry('bench-agent-source.sha256')
+        if($null -eq $entry){throw 'Agent source fingerprint is missing; rebuild the JVM agent.'}
+        $reader=[IO.StreamReader]::new($entry.Open())
+        try{$expected=$reader.ReadToEnd().Trim()}finally{$reader.Dispose()}
+        if($expected -ine (Get-FileHash -LiteralPath (Join-Path $ToolRoot 'BenchJvmAgent.java') -Algorithm SHA256).Hash){throw 'Agent JAR and Java source do not match; rebuild before running.'}
+    } finally {$jar.Dispose()}
+}
+
+function Test-SavedSyntheticCase($Row, [string]$MatrixFolder) {
+    # A saved ValidRun flag is NOT evidence that the underlying measurements
+    # still exist and match this case. Treat damaged or missing evidence as
+    # incomplete and retry this exact case with a fresh isolated process.
+    try {
+        if ($null -eq $Row -or $Row.ValidRun -ne 'True') { return $false }
+        $duration=[int]$Row.RequestedSeconds
+        if ($duration -le 0 -or $duration % 60 -ne 0) { return $false }
+        $scenario='synth_'+$Row.Profile+'_'+$Row.Window+'_'+$Row.Workload+'_m'+($duration/60)+'_r'+$Row.Repeat
+        $detail=[string]$Row.DetailFolder
+        if ([string]::IsNullOrWhiteSpace($detail) -or -not (Test-Path -LiteralPath $detail -PathType Container)) { return $false }
+        $summaryFile=Join-Path $detail 'summary.json'
+        $samplesFile=Join-Path $detail 'samples.csv'
+        $auditFile=Join-Path $MatrixFolder ($scenario+'.json')
+        # A completed-case flag alone cannot prove that the original process
+        # exited cleanly, or that detailed evidence has not changed since capture.
+        # These hashes were written AFTER measurement, not during sampling.
+        if ([string]$Row.ProcessExitCode -cne '0') { return $false }
+        foreach ($field in @('SummarySha256','SamplesSha256','AuditSha256')) {
+            $value=[string]$Row.$field
+            if ($value -notmatch '^[A-Fa-f0-9]{64}$') { return $false }
+        }
+        if (-not (Test-Path -LiteralPath $summaryFile -PathType Leaf) -or
+            -not (Test-Path -LiteralPath $samplesFile -PathType Leaf) -or
+            -not (Test-Path -LiteralPath $auditFile -PathType Leaf)) { return $false }
+        if ((Get-FileHash -LiteralPath $summaryFile -Algorithm SHA256).Hash -ine $Row.SummarySha256 -or
+            (Get-FileHash -LiteralPath $samplesFile -Algorithm SHA256).Hash -ine $Row.SamplesSha256 -or
+            (Get-FileHash -LiteralPath $auditFile -Algorithm SHA256).Hash -ine $Row.AuditSha256) { return $false }
+        $s=Get-Content -LiteralPath $summaryFile -Raw | ConvertFrom-Json
+        $a=Get-Content -LiteralPath $auditFile -Raw | ConvertFrom-Json
+        if ($s.Type -ne 'Monitor' -or $s.Completion -ne 'Completed duration' -or
+            $s.Scenario -cne $scenario -or $s.PhaseMode -ne 'Fixed' -or
+            $s.WorkloadSource -ne 'Synthetic' -or
+            $s.AppProcessId -le 0 -or $s.AppProcessStartUtcTicks -le 0 -or
+            [int]$s.AppProcessId -ne [int]$Row.MonitoredProcessId -or
+            [string]$s.AppProcessStartUtcTicks -cne [string]$Row.MonitoredProcessStartUtcTicks -or
+            $s.SampleCount -lt $duration*0.83 -or
+            $s.DurationSeconds -lt ($duration-2) -or
+            $s.DurationSeconds -gt ($duration+10) -or
+            [Math]::Abs([double]$a.ActualSeconds-$duration) -gt 1.5 -or
+            $s.Metrics.AppCpuCorePct.Count -lt $duration*0.66 -or
+            $s.Metrics.AppWorkingMB.Count -lt $duration*0.83 -or
+            $s.ObservedPings -lt $duration*0.66 -or
+            $null -eq $s.Metrics.AppCpuCorePctTimeWeighted -or
+            $null -eq $s.Metrics.AppCpuWeightedCoveragePct -or
+            [double]$s.Metrics.AppCpuWeightedCoveragePct -lt 90 -or
+            $a.Profile -cne $Row.Profile -or $a.Workload -cne $Row.Workload -or
+            $a.Window -cne $Row.Window -or [int]$a.RequestedSeconds -ne $duration -or
+            $a.StatisticsPersistenceVerified -ne $true -or
+            $a.UiFlushVerified -ne $true -or $a.StatisticsExceptions -ne 0 -or
+            $a.MissedMinecraftLogs -ne 0 -or $a.MissedTwitchLogs -ne 0 -or
+            $a.MissedStatisticsCalls -ne 0 -or
+            ($Row.Workload -in @('Stress','Cycle','Burst','Roster') -and
+                ($a.MinecraftLogs -lt (400*$duration*0.985) -or
+                 $a.TwitchLogs -lt (200*$duration*0.985) -or
+                 $a.StatisticsCalls -lt (5*$duration*0.985) -or
+                 $a.ViewerRosterUpdates -lt ($duration-2) -or
+                 $a.MaximumProducerLagSeconds -gt 0.75)) -or
+            ($Row.Workload -in @('Protocol','Tokens','LargeTokens','Dispatcher','Queue','Rendering') -and
+                ($a.DiagnosticOperations -le 0 -or $a.DiagnosticFailures -ne 0 -or
+                 $a.DiagnosticTimedBatchCount -le 0 -or $a.DiagnosticSampledBatchCount -le 0 -or
+                 $a.DiagnosticSampledBatchCount -gt 8192 -or
+                 $a.DiagnosticSampledBatchCount -gt $a.DiagnosticTimedBatchCount)) -or
+            ($Row.Workload -eq 'LargeTokens' -and $a.DiagnosticSeededViewerAccounts -ne 5000) -or
+            ($Row.Workload -eq 'Rendering' -and $a.DiagnosticWpfRenderingCallbacks -lt 30) -or
+            ($Row.Workload -eq 'Queue' -and
+                ($a.QueueAccepted -le 0 -or $a.QueueRejected -le 0 -or
+                 $a.QueueAccepted -ne $a.QueueCompleted -or
+                 $null -eq $a.QueueDrainMilliseconds)) -or
+            ($Row.Workload -eq 'Cycle' -and
+                $a.CompletedWindowTransitions -lt ([Math]::Floor($duration/10.0)-1)) -or
+            -not [string]::IsNullOrWhiteSpace([string]$a.Error)) { return $false }
+        # Check that CSV still has the underlying measurement rows rather
+        # than only a summary claiming that samples were captured.
+        $sampleLines=0
+        $reader=[IO.File]::OpenText($samplesFile)
+        try {while ($null -ne $reader.ReadLine()) {$sampleLines++}}
+        finally {$reader.Dispose()}
+        # Monitor CSV contains one header and exactly SampleCount data rows;
+        # extra unindexed samples are not evidence of the claimed run either.
+        if ($sampleLines -ne ([int]$s.SampleCount+1) -or $sampleLines -lt $duration*0.83) { return $false }
+        return $true
+    } catch { return $false }
+}
+
+# Shared acceptance criteria for guided real-world cases and offline comparisons.
+    function Test-BenchGuidedEvidence($Record, [int]$ExpectedMinutes) {
+        try {
+            if ($null -eq $Record -or $Record.ValidRun -ne 'True' -or
+                [string]::IsNullOrWhiteSpace([string]$Record.ResultFolder)) { return $false }
+            $declaredKey=[string]$Record.Profile+'_'+[string]$Record.DeclaredServerHeapGB+'GB_'+[string]$Record.DeclaredWorkload+'_rep'+[string]$Record.Repeat
+            if ([string]$Record.Key -cne $declaredKey) { return $false }
+            $resultDir=[string]$Record.ResultFolder
+            $summaryPath=Join-Path $resultDir 'summary.json'
+            $samplesPath=Join-Path $resultDir 'samples.csv'
+            if (-not (Test-Path -LiteralPath $summaryPath -PathType Leaf) -or
+                -not (Test-Path -LiteralPath $samplesPath -PathType Leaf)) { return $false }
+            # Check cryptographic evidence, not only CSV line counts.
+            if ([string]$Record.SummarySha256 -notmatch '^[A-Fa-f0-9]{64}$' -or
+                [string]$Record.SamplesSha256 -notmatch '^[A-Fa-f0-9]{64}$' -or
+                [string]$Record.ProcessStamp -notmatch '^[0-9]+_[0-9]+$' -or
+                (Get-FileHash -LiteralPath $summaryPath -Algorithm SHA256).Hash -ine $Record.SummarySha256 -or
+                (Get-FileHash -LiteralPath $samplesPath -Algorithm SHA256).Hash -ine $Record.SamplesSha256) { return $false }
+            $s=Get-Content -LiteralPath $summaryPath -Raw | ConvertFrom-Json
+            if ($s.Type -ne 'Monitor' -or $s.Completion -ne 'Completed duration' -or
+                $s.Scenario -cne $Record.Key -or $s.PhaseMode -ne 'Fixed' -or
+                $s.WorkloadSource -ne 'Manual' -or
+                [string]::IsNullOrWhiteSpace([string]$s.Machine.Sha256) -or
+                [string]$Record.BinaryFingerprint -notmatch '^[A-Fa-f0-9]{64}$' -or
+                [string]$s.Machine.BinaryFingerprint -cne [string]$Record.BinaryFingerprint -or
+                ($s.AppProcessId.ToString()+'_'+$s.AppProcessStartUtcTicks.ToString()) -cne [string]$Record.ProcessStamp -or
+                ($s.JavaTargetPid.ToString()+'_'+$s.JavaTargetStartUtcTicks.ToString()) -cne [string]$Record.JavaStamp -or
+                $s.SampleCount -lt $ExpectedMinutes*54 -or
+                $s.DurationSeconds -lt ($ExpectedMinutes*60-3) -or
+                $s.DurationSeconds -gt ($ExpectedMinutes*60+10) -or
+                $s.Metrics.AppWorkingMB.Count -lt $ExpectedMinutes*54 -or
+                $s.Metrics.AppCpuCorePct.Count -lt $ExpectedMinutes*48 -or
+                $s.ObservedPings -lt $ExpectedMinutes*48 -or
+                $s.Metrics.JavaWorkingMB.Count -lt $ExpectedMinutes*45 -or
+                $s.Metrics.JavaCpuCorePct.Count -lt $ExpectedMinutes*40 -or
+                $null -eq $s.Metrics.AppCpuCorePctTimeWeighted -or
+                $null -eq $s.Metrics.AppCpuWeightedCoveragePct -or
+                $s.Metrics.AppCpuWeightedCoveragePct -lt 90) { return $false }
+            # Count every raw sample and retain only the final ten CSV records
+            # in one streaming pass. Loading the entire CSV a second time for
+            # the tail needlessly allocates thousands of objects on long runs.
+            $tailLines=New-Object 'System.Collections.Generic.Queue[string]'
+            $reader=[IO.File]::OpenText($samplesPath)
+            try {
+                $header=$reader.ReadLine()
+                if ([string]::IsNullOrWhiteSpace($header)) { return $false }
+                $lineCount=1
+                while ($null -ne ($line=$reader.ReadLine())) {
+                    $lineCount++
+                    $tailLines.Enqueue($line)
+                    if ($tailLines.Count -gt 10) { [void]$tailLines.Dequeue() }
+                }
+            } finally { $reader.Dispose() }
+            if ($lineCount -ne ([int]$s.SampleCount+1)) { return $false }
+            # A JVM that exits at the end cannot pass based only on earlier
+            # readings, even when total sample coverage is high.
+            $csvTail=@([string[]](@($header)+@($tailLines.ToArray())) | ConvertFrom-Csv)
+            if (@($csvTail | Where-Object { [int]$_.JavaCount -gt 0 }).Count -lt 5) { return $false }
+            # Five early readings are not enough if the JVM disappeared in the
+            # final seconds. Allow brief sampler jitter, but require a Java
+            # observation among the final three samples of the actual run.
+            if (@($csvTail | Select-Object -Last 3 | Where-Object { [int]$_.JavaCount -gt 0 }).Count -eq 0) { return $false }
+            return $true
+        } catch { return $false }
+    }
+ -or $verificationById.ContainsKey([string]$verify.ID)){$badProcessing++}
+            $verificationById[[string]$verify.ID]=$verify
+            if($verify.TimeBasis -cne 'Measured' -or $verify.Command -cne $a.DaytimeQuery -or $verify.Status -cne 'Executed' -or
+                (Get-BenchFiniteNumber $verify.Result 'server daytime') -lt 13000 -or $verify.Result -ge 14000 -or
+                (Get-BenchFiniteNumber $verify.SubmittedMs 'verification submitted') -gt (Get-BenchFiniteNumber $verify.WrittenMs 'verification written') -or
+                (Get-BenchFiniteNumber $verify.WrittenMs 'verification written') -gt (Get-BenchFiniteNumber $verify.AckMs 'verification ack') -or
+                $verify.AckMs -gt $duration*1000){$badProcessing++}
+        }
+        $linkedVerification=@{}
         for($index=0;$index -lt $ops.Count;$index++) {
             $op=$ops[$index]
             if([string]$op.ID -cnotmatch '^tcb[1-9][0-9]*$' -or $unique.ContainsKey([string]$op.ID)){$badDelivery++};$unique[[string]$op.ID]=$true
