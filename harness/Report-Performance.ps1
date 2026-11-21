@@ -320,7 +320,7 @@ foreach($group in @($rows | Group-Object Source,Profile,HeapGB,Workload,Seconds,
 }
 if($rows.Count -eq 0){$lines.Add('No valid Minecraft cases are available; no performance averages or heap rankings were computed.')}
 $lines.Add('')
-$lines.Add('Application startup and synthetic .NET GC/diagnostic measurements, including WPF CompositionTarget.Rendering callback intervals and populated SQLite token throughput, remain in their startup/synthetic reports. Rendering callbacks are NOT GPU-presented FPS. Windows power plan, CPU model and RAM are recorded per monitor. Background CPU/frequency observations are contextual; thermal throttling is not independently verified.')
+$lines.Add('Application startup and synthetic .NET GC/diagnostic measurements, including WPF CompositionTarget.Rendering callback intervals and populated SQLite token throughput, remain in their startup/synthetic reports. Rendering callbacks are NOT GPU-presented FPS. Windows power plan, CPU model and RAM are recorded per monitor. Background CPU includes the separate Node.js player simulator in automated Minecraft runs, so it is not purely unrelated system load. CPU/frequency observations are contextual; thermal throttling is not independently verified.')
 $status=@{}
 foreach($path in @($coverage.Keys | Sort-Object)){
     $check=$coverage[$path]
