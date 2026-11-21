@@ -251,7 +251,7 @@ function Get-Ping([IntPtr]$Handle) {
         return [pscustomobject]@{Ms=$clock.Elapsed.TotalMilliseconds; Ok=$true}
     } catch { return [pscustomobject]@{Ms=$null;Ok=$null} }
 }
-function Read-ProcessSample([int]$PidValue, [double]$AtSeconds, [long]$ExpectedStartTicks = 0) {
+function Read-ProcessSample([int]$PidValue, [double]$AtSeconds, [long]$ExpectedStartTicks = 0, [switch]$SkipAuxiliary) {
     $proc = Get-ProcessById $PidValue
     if ($null -eq $proc) { return $null }
     try {
@@ -269,10 +269,12 @@ function Read-ProcessSample([int]$PidValue, [double]$AtSeconds, [long]$ExpectedS
         $privateMB = $privateBytes / 1MB
         # Optional counters must never suppress valid CPU/RAM measurements.
         $threads=$null; $handles=$null; $handle=[IntPtr]::Zero; $main=[IntPtr]::Zero
-        try { $threads=$proc.Threads.Count } catch {}
-        try { $handles=$proc.HandleCount } catch {}
+        if (-not $SkipAuxiliary) {
+            try { $threads=$proc.Threads.Count } catch {}
+            try { $handles=$proc.HandleCount } catch {}
+            try { $main=$proc.MainWindowHandle } catch {}
+        }
         if ($script:NativeAvailable) { try { $handle=$proc.Handle } catch {} }
-        try { $main=$proc.MainWindowHandle } catch {}
         $readBytes = $null; $writeBytes = $null
         if ($script:NativeAvailable -and $handle -ne [IntPtr]::Zero) {
             try {
@@ -483,7 +485,7 @@ function Monitor-App([int]$RootPid, [int]$RunMinutes, [double]$Interval, [bool]$
         $readFailures=0
         $java=New-Object 'System.Collections.Generic.List[object]'
         foreach ($child in @($javaTracked.Keys)) {
-            $detail = Read-ProcessSample ([int]$child) $elapsed ([long]$javaTracked[$child])
+            $detail = Read-ProcessSample ([int]$child) $elapsed ([long]$javaTracked[$child]) -SkipAuxiliary
             if ($null -ne $detail -and $detail.Name -match '^javaw?$') { $java.Add($detail) }
         }
         $phase=$(if ($PhaseMode -eq 'Fixed') { 'Fixed workload' } else { Get-Phase $elapsed $lengthS })
