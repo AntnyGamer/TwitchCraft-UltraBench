@@ -168,10 +168,18 @@ public sealed partial class MainHandler
                     return;
                 }
 
-                // Keep server verification outside the production command queue.
-                // A diagnostic query must not delay delivery of the next real command.
-                op.Result = 1;
-                op.Status = "Executed";
+                // Heartbeats independently establish Minecraft liveness for the
+                // whole run. Only !night needs an extra per-command world-state
+                // query; probing every other handler would double server traffic.
+                if (command == "!night")
+                {
+                    var check = await console.ExecuteAsync(BenchDaytimeQuery, "Verification", due, token, true).ConfigureAwait(false);
+                    op.VerificationId = check.ID;
+                    op.AckMs = check.AckMs;
+                    op.Result = check.Status == "Executed" && check.Result is >= 13000 and < 14000 ? 1 : 0;
+                }
+                else op.Result = 1;
+                op.Status = op.Result == 1 ? "Executed" : "Failed";
             }
             finally
             {
@@ -184,20 +192,7 @@ public sealed partial class MainHandler
             return op;
         }
 
-        try
-        {
-            await op.Finished.Task.WaitAsync(TimeSpan.FromSeconds(6), ct).ConfigureAwait(false);
-            // Heartbeats verify general server liveness. Independently verify
-            // !night only after the registered handler has left the queue.
-            if (command == "!night" && op.Status == "Executed")
-            {
-                var check = await console.ExecuteAsync(BenchDaytimeQuery, "Verification", due, ct, true).ConfigureAwait(false);
-                op.VerificationId = check.ID;
-                op.AckMs = check.AckMs;
-                op.Result = check.Status == "Executed" && check.Result is >= 13000 and < 14000 ? 1 : 0;
-                op.Status = op.Result == 1 ? "Executed" : "Failed";
-            }
-        }
+        try { await op.Finished.Task.WaitAsync(TimeSpan.FromSeconds(6), ct).ConfigureAwait(false); }
         catch (OperationCanceledException) { op.Status = "TimedOut"; }
         catch (TimeoutException) { op.Status = "TimedOut"; }
         return op;
