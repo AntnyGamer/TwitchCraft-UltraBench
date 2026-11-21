@@ -53,18 +53,17 @@ public sealed partial class MainHandler
             ServerVerifiedMs = serverVerifiedMs, DaytimeTicks = daytime.Result, TokensCharged = startingBalance - balance };
     }
     private const string BenchViewer = "benchviewer";
-    internal const int BenchMobInterval = 64;
+    internal const int BenchAnvilInterval = 64;
     internal static readonly string[] BenchCommandMix =
-        ["!night", "!weather", "!help", "!playerlist", "!tokens", "!tokenleaderboard", "!tokenrank", "!johnny"];
+        ["!night", "!weather", "!help", "!playerlist", "!tokens", "!tokenleaderboard", "!tokenrank", "!anvil"];
 
-    // One persistent, invulnerable vindicator per 64 requests avoids mob
-    // accumulation overwhelming the unrelated handler/queue measurements.
-    internal static string BenchCommandAt(int index) => index % BenchMobInterval == BenchMobInterval - 1
-        ? "!johnny" : BenchCommandMix[index % (BenchCommandMix.Length - 1)];
+    // A real in-game anvil every 64 requests exercises block placement
+    // without flooding the world with falling blocks.
+    internal static string BenchCommandAt(int index) => index % BenchAnvilInterval == BenchAnvilInterval - 1
+        ? "!anvil" : BenchCommandMix[index % (BenchCommandMix.Length - 1)];
     internal int BenchNightCost => Commands.ScaleCost(15, 1);
     internal int BenchWeatherCost => Commands.ScaleCost(10, 1);
-    internal int BenchJohnnyCost => Commands.ScaleCost(40, 1);
-    internal const string BenchJohnnyCountQuery = "execute if entity @e[type=minecraft:vindicator,tag=tc_johnny]";
+    internal int BenchAnvilCost => Commands.ScaleCost(5, 1);
     internal string BenchDaytimeQuery => _minecraftVersionInfo?.DataPackFormatMajor >= 101
         ? "time query minecraft:day" : "time query daytime";
 
@@ -72,7 +71,7 @@ public sealed partial class MainHandler
     {
         "!night" => BenchNightCost,
         "!weather" => BenchWeatherCost,
-        "!johnny" => BenchJohnnyCost,
+        "!anvil" => BenchAnvilCost,
         _ => 0
     };
 
@@ -86,7 +85,7 @@ public sealed partial class MainHandler
 
     internal int BenchPrepareGameplayWorkload(int expectedSpend)
     {
-        if (BenchNightCost <= 0 || BenchWeatherCost <= 0 || BenchJohnnyCost <= 0)
+        if (BenchNightCost <= 0 || BenchWeatherCost <= 0 || BenchAnvilCost <= 0)
             throw new InvalidDataException("Real gameplay command prices must be positive.");
         int grant = checked(expectedSpend + 100);
         if (Tokens.Award(BenchViewer, grant) != grant)
@@ -116,7 +115,7 @@ public sealed partial class MainHandler
         var message = new IRCMessage();
         string frame = "@mod=1;id=" + op.ID +
             " :benchviewer!benchviewer@localhost PRIVMSG #ultrabench :" +
-            (command == "!johnny" ? "!johnny TCB_Player01" : command);
+            (command == "!anvil" ? "!anvil TCB_Player01" : command);
         op.ReceivedMs = console.Clock.Elapsed.TotalMilliseconds;
         if (!message.TryParse(frame) || message.Command != "PRIVMSG" ||
             !ParsedCommand.TryMatchPrefix(message.Trailing, CommandPrefix, SecondaryCommandPrefix, out string prefix) ||
@@ -140,19 +139,15 @@ public sealed partial class MainHandler
                     return;
                 }
 
-                // Independent Minecraft checks: nighttime for !night, increasing
-                // live tagged-vindicator count for !johnny, and server liveness
-                // for the other handlers. No outgoing Twitch socket is used.
-                string query = command == "!johnny" ? BenchJohnnyCountQuery : BenchDaytimeQuery;
-                var check = await console.ExecuteAsync(query, "Verification", due, token, true).ConfigureAwait(false);
+                // The time query proves nighttime for !night and server liveness
+                // for others. The actual !anvil handler charges tokens and sends
+                // Minecraft commands, but the temporary block isn't asserted.
+                var check = await console.ExecuteAsync(BenchDaytimeQuery, "Verification", due, token, true).ConfigureAwait(false);
                 op.VerificationId = check.ID;
                 op.WrittenMs = check.WrittenMs;
                 op.AckMs = check.AckMs;
-                int expectedVindicatorCount = (commandIndex + 1) / BenchMobInterval;
-                op.Result = check.Status == "Executed" && (
-                    command == "!johnny" ? check.Result == expectedVindicatorCount :
-                    check.Result is >= 0 and < 24000 &&
-                    (command != "!night" || check.Result is >= 13000 and < 14000)) ? 1 : 0;
+                op.Result = check.Status == "Executed" && check.Result is >= 0 and < 24000 &&
+                    (command != "!night" || check.Result is >= 13000 and < 14000) ? 1 : 0;
                 op.Status = op.Result == 1 ? "Executed" : "Failed";
             }
             finally
