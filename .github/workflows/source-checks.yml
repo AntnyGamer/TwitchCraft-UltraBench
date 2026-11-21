@@ -67,6 +67,14 @@ jobs:
           & .\harness\Test-Players.ps1 -WorkFolder $folder
           if (-not $?) { throw 'Offline player evidence fixtures failed' }
 
+      - name: Run existing offline report formatting fixtures
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $folder = Join-Path $env:RUNNER_TEMP ('report-fixtures-' + $env:GITHUB_RUN_ID + '-' + $env:GITHUB_RUN_ATTEMPT)
+          & .\harness\Test-Reports.ps1 -WorkFolder $folder
+          if (-not $?) { throw 'Offline report formatting fixtures failed' }
+
       - name: Check JavaScript and Python syntax
         shell: pwsh
         run: |
