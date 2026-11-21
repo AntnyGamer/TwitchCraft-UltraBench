@@ -137,8 +137,12 @@ request instead invokes !anvil TCB_Player01, which clears a column and
 places an anvil above a real simulated player. !mob and !swarm are not
 scheduled. This frequency controls the additional world-physics workload.
 
-The isolated-build observer requires real handler success, and the token
-ledger must agree with per-command costs across 32 separately funded viewers.
+The isolated-build observer requires real handler success. A lightweight hook
+in the successful production paid-command callback records the actual charge
+without two extra token database reads during each measured command. After
+the timed window, independent balances for all 32 funded viewers must match
+each viewer's expected spend and the individual native charge observations.
+Historical per-command balance-read captures use a distinct comparison key.
 An independent daytime query follows only !night; ordinary Minecraft
 heartbeats establish server responsiveness for other handlers. Temporary
 block placement from !anvil, sound playback and outgoing Twitch messages
