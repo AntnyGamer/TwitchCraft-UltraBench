@@ -2,7 +2,7 @@
 
 Default Minecraft scenarios run separately with one and two players, expanding the default suite to 397 cases. The existing schema-4 instrumentation below remains required. Schema 5 adds the real loopback client controller in BenchPlayers.cs.txt / BenchPlayers.cjs and independent checks in BenchPlayerValidation.ps1.
 
-Timed movement uses Mineflayer creative flight on a 128-block square at Y=320. Console teleport/setup happens before timing. Four-phase baseline/recovery retain connected hovering clients. Server presence and X/Z NBT reads corroborate client telemetry; probes add diagnostic server load. Hashes cover all player evidence and immutable player-count settings on resume. Reports separate player counts/scenarios, retain historical schema-4 evidence support, and record Node CPU/memory separately. See READ-ME-FIRST.txt for requirements, compatibility and commands.
+Timed movement uses Mineflayer creative flight on a 128-block square at Y=300. Console teleport/setup happens before timing. Four-phase baseline/recovery retain connected hovering clients. Server presence and X/Z NBT reads corroborate client telemetry; probes add diagnostic server load. Hashes cover all player evidence and immutable player-count settings on resume. Reports separate player counts/scenarios, retain historical schema-4 evidence support, and record Node CPU/memory separately. See READ-ME-FIRST.txt for requirements, compatibility and commands.
 
 Review fixes: raw player events must match recorded payload values; every in-window client CPU/memory sample must be finite and credible; idle/recovery positions and movement counters must stay stationary; normal and peak each need corroborated motion. Server replies may arrive before asynchronous write completion, so both times are checked against submission without imposing a false ordering. Controller reader failures are surfaced immediately and shutdown success is decided after reader drain. Client start receives elapsed monitor time; startup allows ten minutes for the full setup budget.
 
@@ -129,15 +129,25 @@ WM_NULL measures responsiveness to a Windows message. A separate background WPF
 dispatcher callback measures enqueue-to-execution delay once per second. Neither
 is rendered frame time or input-to-display latency. Coverage of both is required.
 
-The optional Run-AutoHeap -LocalPath test starts with a synthetic IRC frame at
-the line-receive boundary. It uses IRCMessage.TryParse, prefix acceptance,
-MainHandler.QueueCommand, the real DispatchAsync/registry and a registered
-benchmark handler that submits a safe Minecraft command and waits for success.
-It records receive, parsed/accepted, queued, dispatched, submitted, written and
-acknowledged times, with per-stage and end-to-end P50/P95/P99/max. Only this
-separate experiment disables viewer/channel cooldown limits. It does not emulate
-the Twitch socket, TLS, authentication, network reader, deduplication, ordinary
-gameplay handlers or live Twitch network delay. It is included in the default 248-run performance suite.
+All automated Minecraft scenarios, including the focused -LocalPath case,
+use offline IRC frames through the real parser, queue, DispatchAsync and
+registered handlers. Seven commands rotate: !night, !weather, !help,
+!playerlist, !tokens, !tokenleaderboard and !tokenrank. Every 64th
+request instead invokes !anvil TCB_Player01, which clears a column and
+places an anvil above a real simulated player. !mob and !swarm are not
+scheduled. This frequency controls the additional world-physics workload.
+
+The isolated-build observer requires real handler success, and the token
+ledger must agree with per-command costs. An independent Minecraft daytime
+query follows every handler; it proves nighttime for !night and server
+responsiveness for the other handlers. Temporary block placement from !anvil,
+weather outcome and outgoing Twitch messages are NOT independently verified.
+The end-to-end latency includes the queue, handler and verification query.
+The disposable app disables viewer/channel rate limits and global gameplay
+cooldowns only to exercise the scheduled workload. No Twitch socket,
+authentication, network reader or live Twitch network delay is involved.
+The 397-case suite has 288 primary Minecraft runs and 10 additional
+four-phase/focused-IRC/spike Minecraft cases.
 
 ## Validity, resume and reports
 
@@ -148,7 +158,7 @@ evidence are hashed. Checkpoints and offline comparisons recheck hashes and
 semantics. Missing data never becomes a zero or a fabricated successful case.
 
 PERFORMANCE-REPORT.md excludes invalid cases from means and comparisons, separates
-local IRC from direct-console experiments, and shows between-repeat ranges.
+focused IRC scenarios from the other registered-handler command experiments, and shows between-repeat ranges.
 Two repeats are exploratory; the report declares no statistically significant
 winner. The existing startup, synthetic diagnostic and long-soak reports remain.
 Power plan, RAM, CPU and host/background CPU context help identify confounders;

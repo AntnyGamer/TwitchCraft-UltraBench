@@ -173,13 +173,23 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
             $lines.Add('Simulated IRC '+$smoke.Command+' used the registered handler. Frame-to-handler-completion '+(F $smoke.DispatchCompletedMs)+' ms; frame-to-Minecraft verification '+(F $smoke.ServerVerifiedMs)+' ms; tokens charged '+$smoke.TokensCharged+'. This single pre-measurement check excludes Twitch network traffic.')
         }
         Add-SchedulerDiagnostics $a
+        if($a.RealCommandHandler -and $a.GameplayCommand -eq 'Mixed'){
+            $mixOps=@(Read-BenchJsonArray (Join-Path $caseDir 'operations.json') |
+                Where-Object {$_.Kind -in @('Workload','LocalIRC')})
+            $parts=@(foreach($command in @($a.CommandMix)){
+                $count=@($mixOps | Where-Object {$_.Command -ceq $command}).Count
+                $command+': '+$count
+            })
+            $lines.Add('Registered command mix (one !anvil per 64 commands): '+($parts -join '; ')+'.')
+            $lines.Add('Expected gameplay token spend: '+$a.ExpectedGameplayTokenSpend+'; !night cost: '+$a.GameplayNightCost+'; !weather cost: '+$a.GameplayWeatherCost+'; !anvil cost: '+$a.GameplayAnvilCost+'.')
+        }
         $lines.Add('Commands scheduled / attempted / written / executed / failed / timed out: '+$a.ScheduledCommands+' / '+$a.AttemptedCommands+' / '+$a.WrittenCommands+' / '+$a.ExecutedCommands+' / '+$a.FailedCommands+' / '+$a.TimedOutCommands+'. Executed rate: '+(F $a.AchievedCommandRate)+'/s; chat rate: '+(F $a.AchievedChatRate)+'/s. Maximum backlog: '+$a.MaxBacklog+'; missed deadlines: '+$a.MissedDeadlines+'; timing drift: '+(F $a.TimingDriftMs)+' ms.')
         $lines.Add('')
-        $lines.Add('Submission-to-Minecraft acknowledgment P50 / P95 / P99 / max: '+(F $a.CommandLatencyMs.P50)+' / '+(F $a.CommandLatencyMs.P95)+' / '+(F $a.CommandLatencyMs.P99)+' / '+(F $a.CommandLatencyMs.Max)+' ms.')
+        $lines.Add('Handler dispatch through Minecraft verification probe P50 / P95 / P99 / max: '+(F $a.CommandLatencyMs.P50)+' / '+(F $a.CommandLatencyMs.P95)+' / '+(F $a.CommandLatencyMs.P99)+' / '+(F $a.CommandLatencyMs.Max)+' ms.')
         if($a.SchemaVersion -eq 5){
             $lines.Add('Minecraft '+$m.Players.MinecraftVersion+'; connected players: '+$a.PlayerCount+'; server-observed horizontal travel: '+(F $m.Players.ServerDistanceBlocks)+' blocks. Client CPU mean: '+(F $m.Players.NodeCpuCorePct)+' core %; resident memory mean: '+(F $m.Players.NodeWorkingMiB.Mean)+' MiB (separate from TwitchCraft/JVM).')
             if($m.Players.DamageProtectionVerified){
-                $lines.Add('Creative mode, Resistance V, full health and safe flight altitude verified for all simulated players.')
+                $lines.Add('Creative mode, Resistance V, full health and safe flight altitude verified for all simulated players. New anvil-compatible scenario flies at Y=300 (legacy Y=320 results are not comparable).')
             }
             $lines.Add('')
             $lines.Add('Client chunk deliveries count the increase between the first and last observed samples within each interval. Sample offsets are seconds from workload start.')
@@ -190,10 +200,10 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
                 $lines.Add('| '+$window.Phase+' | '+$window.Player+' | '+(F $window.FirstSeconds)+' | '+(F $window.LastSeconds)+' | '+$window.Deliveries+' |')
             }
         }
-        if($a.LocalIRCPath){$lines.Add('Synthetic local IRC end-to-end P50 / P95 / P99 / max: '+(F $a.EndToEndMs.P50)+' / '+(F $a.EndToEndMs.P95)+' / '+(F $a.EndToEndMs.P99)+' / '+(F $a.EndToEndMs.Max)+' ms. Stages are preserved in operations.json. This uses the real parser, command queue, dispatcher and a registered benchmark handler, starting at the line-receive boundary; it measures no Twitch socket/network delay or ordinary gameplay-handler cost.')}
-        if($a.LocalIRCPath){
+        if($a.RealCommandHandler){$lines.Add('Offline IRC end-to-end P50 / P95 / P99 / max: '+(F $a.EndToEndMs.P50)+' / '+(F $a.EndToEndMs.P95)+' / '+(F $a.EndToEndMs.P99)+' / '+(F $a.EndToEndMs.Max)+' ms. Stages are preserved in operations.json. Eight genuine registered TwitchCraft handlers run, including !anvil placing an anvil every 64 commands. Each operation checks handler success and token spending. !night independently verifies Minecraft nighttime; other commands, including !anvil, use Minecraft time-query liveness probes rather than independent proof of transient block placement. No Twitch network or outgoing chat delivery is measured.')}
+        if($a.RealCommandHandler){
             $lines.Add('')
-            $lines.Add('| Local IRC stage | P50 ms | P95 ms | P99 ms | Maximum ms |')
+            $lines.Add('| IRC stage | P50 ms | P95 ms | P99 ms | Maximum ms |')
             $lines.Add('| --- | ---: | ---: | ---: | ---: |')
             foreach($stage in $a.LocalIRCStagesMs.PSObject.Properties){$v=$stage.Value;$lines.Add('| '+$stage.Name+' | '+(F $v.P50)+' | '+(F $v.P95)+' | '+(F $v.P99)+' | '+(F $v.Max)+' |')}
         }
@@ -266,7 +276,7 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
         $lines.Add('')
         foreach($warning in @($validation.Warnings)){$lines.Add('- '+$warning)}
         $lines.Add('')
-        $rows.Add([pscustomobject]@{Source=$sourceId;Profile=$row.Profile;HeapGB=[int]$row.HeapGB;Workload=$row.Workload;Experiment=($(if($a.LocalIRCPath){'LocalIRC'}else{'Console'})+$(if($a.SchemaVersion -eq 5){' / '+$a.PlayerCount+' player(s) / '+$a.PlayerScenario+' / Minecraft '+$m.Players.MinecraftVersion}else{' / no players'}));Seconds=$a.RequestedSeconds;Repeat=$row.Repeat;JavaCpu=$m.JavaCpuCorePctWindows;PrivateMiB=$m.JavaPrivateMiB.Mean;HeapMiB=$m.HeapUsedMiB.Mean;TPS=$m.TPS.Mean;TickP95=$m.ObservedTickMs.P95;CommandP95=$a.CommandLatencyMs.P95;DispatcherTimeouts=$m.DispatcherTimeouts})
+        $rows.Add([pscustomobject]@{Source=$sourceId;Profile=$row.Profile;HeapGB=[int]$row.HeapGB;Workload=$row.Workload;Experiment=($(if($a.LocalIRCPath){'Focused registered IRC'}else{'Registered IRC'})+$(if($a.SchemaVersion -eq 5){' / '+$a.PlayerCount+' player(s) / '+$a.PlayerScenario+' / Minecraft '+$m.Players.MinecraftVersion}else{' / no players'}));Seconds=$a.RequestedSeconds;Repeat=$row.Repeat;JavaCpu=$m.JavaCpuCorePctWindows;PrivateMiB=$m.JavaPrivateMiB.Mean;HeapMiB=$m.HeapUsedMiB.Mean;TPS=$m.TPS.Mean;TickP95=$m.ObservedTickMs.P95;CommandP95=$a.CommandLatencyMs.P95;DispatcherTimeouts=$m.DispatcherTimeouts})
         if($null -ne $check){[void]$check.Verified.Add($label)}
     } catch {$lines.Add('- INVALID/MISSING '+$label+': '+$_.Exception.Message)}
 }}

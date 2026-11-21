@@ -533,7 +533,19 @@ function Test-BenchHeapEvidence([string]$CaseDir,[string]$MonitorDir) {
         $events=@(Read-BenchJsonLines (Join-Path $CaseDir 'jvm-events.jsonl'))
         $during=@($events | Where-Object {$_.EpochMs -ge $a.MeasureStartEpochMs -and $_.EpochMs -le $a.MeasureEndEpochMs})
         $os=@(Import-Csv -LiteralPath (Join-Path $MonitorDir 'samples.csv'))
-        if($a.SchemaVersion -notin @(4,5)){throw 'Audit schema predates independently validated delivery traces; start a fresh run.'}
+        $registeredMix=@('!night','!weather','!help','!playerlist','!tokens','!tokenleaderboard','!tokenrank','!anvil')
+        if($a.SchemaVersion -ne 5 -or $a.RealCommandHandler -ne $true -or $a.GameplayCommand -cne 'Mixed' -or
+            $a.GameplayNightCost -le 0 -or $a.GameplayWeatherCost -le 0 -or $a.GameplayAnvilCost -le 0 -or
+            $a.AnvilInterval -ne 64 -or
+            $a.DaytimeQuery -cnotin @('time query daytime','time query minecraft:day') -or
+            @($a.CommandMix).Count -ne $registeredMix.Count){
+            throw 'Only the documented real mixed-command workload is accepted; start a fresh run.'
+        }
+        for($mixIndex=0;$mixIndex -lt $registeredMix.Count;$mixIndex++){
+            if($a.CommandMix[$mixIndex] -cne $registeredMix[$mixIndex]){
+                throw 'Recorded command mix differs from the actual workload contract.'
+            }
+        }
         $sampleSchemas=@{}
         foreach($sample in $allSamples){
             $sampleSchema=1
@@ -577,7 +589,18 @@ function Test-BenchHeapEvidence([string]$CaseDir,[string]$MonitorDir) {
         $rate=if($a.Workload -eq 'Low'){1}elseif($a.Workload -eq 'Normal'){2}else{8}
         $chatRate=if($a.Workload -eq 'Low'){1}elseif($a.Workload -eq 'Normal'){20}else{100}
         $ops=@($ops | Sort-Object ScheduledMs)
-        $commands=@('time set day','weather clear','execute in minecraft:overworld run summon minecraft:zombie 0 80 0 {Tags:["tcb"],NoAI:1b,PersistenceRequired:1b}','kill @e[type=minecraft:zombie,tag=tcb]','list')
+        $verificationOps=@($allOps | Where-Object {$_.Kind -ceq 'Verification'})
+        $verificationById=@{}
+        foreach($verify in $verificationOps){
+            if([string]$verify.ID -cnotmatch '^tcb[1-9][0-9]*$' -or $verificationById.ContainsKey([string]$verify.ID)){$badProcessing++}
+            $verificationById[[string]$verify.ID]=$verify
+            if($verify.TimeBasis -cne 'Measured' -or $verify.Command -cne $a.DaytimeQuery -or $verify.Status -cne 'Executed' -or
+                (Get-BenchFiniteNumber $verify.Result 'server verification') -lt 0 -or $verify.Result -ge 24000 -or
+                (Get-BenchFiniteNumber $verify.SubmittedMs 'verification submitted') -gt (Get-BenchFiniteNumber $verify.WrittenMs 'verification written') -or
+                $verify.AckMs -lt $verify.SubmittedMs -or $verify.AckMs -gt $duration*1000){$badProcessing++}
+        }
+        $linkedVerification=@{}
+        $expectedTokenSpend=0
         for($index=0;$index -lt $ops.Count;$index++) {
             $op=$ops[$index]
             if([string]$op.ID -cnotmatch '^tcb[1-9][0-9]*$' -or $unique.ContainsKey([string]$op.ID)){$badDelivery++};$unique[[string]$op.ID]=$true
@@ -594,20 +617,37 @@ function Test-BenchHeapEvidence([string]$CaseDir,[string]$MonitorDir) {
             $ack=Get-BenchFiniteNumber $op.AckMs 'command acknowledgment time'
             $latency=Get-BenchFiniteNumber $op.LatencyMs 'command latency'
             $expectedKind=if($a.LocalIRCPath){'LocalIRC'}else{'Workload'}
-            $expectedCommand=if($a.LocalIRCPath){'time set day'}else{$commands[$index%5]}
+            $expectedCommand=if($index%$a.AnvilInterval -eq ($a.AnvilInterval-1)){'!anvil'}else{$registeredMix[$index%($registeredMix.Count-1)]}
+            $expectedCharge=if($expectedCommand -ceq '!night'){$a.GameplayNightCost}elseif($expectedCommand -ceq '!weather'){$a.GameplayWeatherCost}elseif($expectedCommand -ceq '!anvil'){$a.GameplayAnvilCost}else{0}
+            $expectedTokenSpend+=$expectedCharge
             if($op.TimeBasis -cne 'Measured' -or $op.Kind -cne $expectedKind -or $op.Command -cne $expectedCommand -or
+                $op.HandlerSucceeded -isnot [bool] -or $op.HandlerSucceeded -ne $true -or
                 [Math]::Abs($scheduled-$due) -gt .001 -or $attempt -lt $due-.001 -or $submitted -lt $attempt -or $written -lt $submitted -or
                 $written-$due -gt 250 -or $written -ge $duration*1000 -or $written -lt 0){$badDelivery++}
             if($a.PhaseMode -eq 'FourPhase' -and (($index -lt 840 -and $written -ge 660000) -or $written -ge 1020000)){$badDelivery++}
             if ($op.Status -cne 'Executed' -or $op.Result -ne 1 -or $ack -gt $duration*1000 -or $ack -lt $submitted -or
                 [Math]::Abs($latency-($ack-$submitted)) -gt .000001){$badProcessing++}
-            if($a.LocalIRCPath){
+            $verificationId=[string]$op.VerificationId
+            if(-not $verificationById.ContainsKey($verificationId) -or $linkedVerification.ContainsKey($verificationId)){$badProcessing++}
+            else {
+                $linkedVerification[$verificationId]=$true
+                $verification=$verificationById[$verificationId]
+                if($written -ne (Get-BenchFiniteNumber $verification.WrittenMs 'verification written') -or
+                    $ack -ne (Get-BenchFiniteNumber $verification.AckMs 'verification ack') -or
+                    (Get-BenchFiniteNumber $op.TokensCharged 'paid tokens') -ne $expectedCharge -or
+                    ($expectedCommand -ceq '!night' -and ($verification.Result -lt 13000 -or $verification.Result -ge 14000))){$badProcessing++}
+            }
+            if($a.RealCommandHandler){
                 $stages=@($attempt,(Get-BenchFiniteNumber $op.ReceivedMs 'IRC receive time'),(Get-BenchFiniteNumber $op.ParsedMs 'IRC parse time'),(Get-BenchFiniteNumber $op.QueuedMs 'IRC queue time'),(Get-BenchFiniteNumber $op.DispatchedMs 'IRC dispatch time'),$submitted,$ack)
                 for($stage=1;$stage -lt $stages.Count;$stage++){if($stages[$stage] -lt $stages[$stage-1]){$badProcessing++}}
                 if([Math]::Abs((Get-BenchFiniteNumber $op.EndToEndMs 'end-to-end latency')-($ack-$stages[1])) -gt .000001){$badProcessing++}
             }
         }
-        if(@($allOps | Where-Object {$_.Kind -cnotin @('Setup','Heartbeat','Boundary','Workload','LocalIRC','PlayerSetup','PlayerProbe')}).Count){$badDelivery++}
+        if(@($allOps | Where-Object {$_.Kind -cnotin @('Setup','Heartbeat','Boundary','Workload','LocalIRC','Verification','PlayerSetup','PlayerProbe')}).Count){$badDelivery++}
+        if($verificationOps.Count -ne $expected -or $linkedVerification.Count -ne $expected -or
+            $a.ExpectedGameplayTokenSpend -ne $expectedTokenSpend -or
+            (Get-BenchFiniteNumber $a.InitialGameplayTokens 'initial gameplay tokens') -
+            (Get-BenchFiniteNumber $a.FinalGameplayTokens 'final gameplay tokens') -ne $expectedTokenSpend){$badProcessing++}
         if(@($chatTrace).Count -ne $duration){$badDelivery++}
         $chatTotal=0;$chatLate=0
         for($second=0;$second -lt @($chatTrace).Count;$second++){
@@ -771,7 +811,7 @@ function Test-BenchHeapEvidence([string]$CaseDir,[string]$MonitorDir) {
         $allocated=@($events | Where-Object {$_.Kind -eq 'AllocationSample' -and $_.StartEpochMs -ge $a.MeasureStartEpochMs -and $_.StartEpochMs -le $a.MeasureEndEpochMs})
         foreach($pause in $pauses){if((Get-BenchFiniteNumber $pause.DurationMs 'JFR pause duration') -lt 0){throw 'Negative JFR pause duration.'}}
         $allocationBytes=0.0;foreach($sample in $allocated){$weight=Get-BenchFiniteNumber $sample.EstimatedBytes 'JFR allocation weight';if($weight -lt 0){throw 'Negative allocation weight.'};$allocationBytes+=$weight}
-        if($a.LocalIRCPath){
+        if($a.RealCommandHandler){
             if(-not (Test-BenchDistributionEqual $a.EndToEndMs @($ops | ForEach-Object {$_.AckMs-$_.ReceivedMs}))){throw 'IRC end-to-end distribution differs from raw timestamps.'}
             foreach($stage in @(
                 @{Name='ReceiveToParse';From='ReceivedMs';To='ParsedMs'},@{Name='ParseToQueue';From='ParsedMs';To='QueuedMs'},

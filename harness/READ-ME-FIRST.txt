@@ -37,13 +37,15 @@ REVIEWED-16
   remain available through the corresponding executable.
 
 - The ZIP includes Node.js for Windows x64 and the complete, pinned player
-  simulator. Minecraft 26.3 uses native protocol 777 on the disposable server.
+  simulator. Its bundled patched Mineflayer stack supports native Minecraft
+  26.3 (protocol 777); a standard npm install does not include those patches.
+  Preflight rejects unsupported protocols before a benchmark.
 - The repaired TwitchCraft checkout batches visible log updates at 50 ms
   intervals. The WPF probe still uses background priority and a two-second
   deadline. The same two-player heavy preflight delivered 12,000 chat lines
   and 960 commands in 120 seconds with zero of 119 dispatcher timeouts.
 - Players join in forced creative mode and receive Resistance V. Before timing
-  starts, the local 26.3 server must reject a one-point damage attempt on each
+  starts, a supported 26.x server must reject a one-point damage attempt on each
   player. Protection, full health and flight altitude are checked throughout.
 - Offline verification indexes player positions and acknowledgments, sorts
   percentiles numerically and avoids redundant PowerShell conversions. It
@@ -75,6 +77,27 @@ REVIEWED-16
   Completed-only latency distributions exclude misses, which are reported with
   counts, rates, and the first and last missed enqueue timestamps.
 
+REGISTERED COMMAND WORKLOAD
+---------------------------
+Every Minecraft case uses eight real registered TwitchCraft commands:
+!night, !weather, !help, !playerlist, !tokens, !tokenleaderboard,
+!tokenrank and !anvil TCB_Player01. Every 64th request uses !anvil,
+clearing a column and placing an anvil above a simulated player.
+!mob and !swarm are excluded. Offline IRC runs the production parser,
+queue and registered handlers. Paid commands execute real token
+transactions and Minecraft transport. The harness checks genuine handler
+success, token spending and a separate server liveness query. !night also
+verifies Minecraft nighttime; the transient !anvil block is not
+independently checked. Weather can be rain or thunder at random.
+Outgoing Twitch replies and Twitch network latency are not tested.
+High-volume UI chat is synthetic. Handler-to-verification latency
+includes the command queue and server probe. Rate limits and global
+cooldowns are disabled only in the isolated build for 1/2/8 cmd/s.
+No fake handler is registered; earlier captures cannot be compared.
+
+Actual handler processing can exceed strict scheduling deadlines; if so, the
+case is reported invalid instead of accepted with missing work.
+
 FOCUSED LOG EXPERIMENTS
 ----------------------
 Use --full -LogTrial <name> to select only that experiment, for example:
@@ -105,11 +128,11 @@ WHAT THE PLAYERS DO
 Real Mineflayer clients join the disposable Java server over 127.0.0.1:25597
 with offline benchmark names TCB_Player01 / TCB_Player02. Each player receives
 real world/chunk/entity packets, sends movement and keepalives, and follows a
-repeating 128-block square in creative flight, about 4 blocks/second at Y=320.
+repeating 128-block square in creative flight, about 4 blocks/second at Y=300.
 Players start 64 blocks apart and travel in different initial directions.
 All clients must remain at full health. Injury, death or loss of protection
-invalidates the case immediately. The automated kill command targets only
-tagged benchmark zombies. The server is private to localhost.
+invalidates the case immediately. No automated zombie-killing or mob-spawning
+commands are included in the current mixed workload. The server is private to localhost.
 This avoids terrain/pathfinding randomness while producing connected-player
 and chunk-streaming load. It is a controlled flight workload, not survival
 gameplay, mining, combat, client graphics/FPS, or a live Twitch connection.
@@ -157,7 +180,7 @@ Profiles (requested view/simulation chunks): Minimum 2/2, LowResource 12/10,
 Normal 12/10, Maximum 32/32. Java maximum heap: 2/4/8/16 GiB, initial heap 2 GiB.
 Bots explicitly request 32 view chunks so the server profile supplies the cap;
 the library string "far" would otherwise cap clients at only 12. The corrected
-CreativeFlightSquare128-v4 scenario identifies the protected bundled simulator, and
+CreativeFlightSquare128-v5 scenario identifies the protected Y=300 bundled simulator, and
 reports group it by the exact Minecraft version.
 Minecraft may clamp requested distances. Three repetitions remain in the default
 heap matrix. Large heaps/profiles and two clients require substantial host RAM.
@@ -180,8 +203,11 @@ Using another source revision measures that revision's dispatcher behavior.
 
 MINECRAFT VERSION COMPATIBILITY
 -------------------------------
-The bundle uses pinned Mineflayer compatibility changes for native 26.3.
-Preflight checks that the simulator has the exact configured protocol.
+The bundled player runtime has pinned compatibility patches for native
+Minecraft 26.3 (protocol 777), as well as Minecraft 26.1. A fresh npm ci
+installs stock Mineflayer 4.39.0, NOT these bundled patches. Run the benchmark
+from the complete extracted ZIP and use a matching server version/JAR.
+Preflight checks exact native protocol support and refuses silent substitution.
 The upstream commit pins and official Node.js hash are listed in
 PLAYER-RUNTIME-SOURCES.json. Use a matching local server JAR and accepted EULA.
 

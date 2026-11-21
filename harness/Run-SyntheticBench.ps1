@@ -346,8 +346,7 @@ try {
     $injections=@(
         @{File='Runtime\Minecraft\MinecraftRuntime.cs';Needle='        AddJavaArgs(process.StartInfo, config, jarPath);';Replacement='        BenchConfigureJava(process.StartInfo);'+"`r`n"+'        AddJavaArgs(process.StartInfo, config, jarPath);'},
         @{File='Runtime\Players\PlayerOutput.cs';Needle='                string? line = await process.StandardOutput.ReadLineAsync(cancellationToken).ConfigureAwait(false);';Replacement='                string? line = await process.StandardOutput.ReadLineAsync(cancellationToken).ConfigureAwait(false);'+"`n"+'                if (line != null) BenchObserveServerLine(line);'},
-        @{File='Commands\CommandInfrastructure.cs';Needle='public sealed class ChatCommandRegistry(';Replacement='public sealed partial class ChatCommandRegistry('},
-        @{File='Runtime\Twitch\TwitchQueues.cs';Needle='        ParsedCommand parsed = ParsedCommand.Parse(payload, prefix);';Replacement='        BenchDispatchObserved(payload);'+"`n"+'        ParsedCommand parsed = ParsedCommand.Parse(payload, prefix);'}
+        @{File='Runtime\Twitch\TwitchQueues.cs';Needle='            Commands.EndCommand();';Replacement='            BenchObserveCommandResult(parsed.Name, Commands.CommandSucceeded);'+"`n"+'            Commands.EndCommand();'}
     )
     foreach($injection in $injections) {
         $file=Join-Path $destinationTree $injection.File

@@ -77,6 +77,9 @@ internal sealed class BenchOperation
     public double? ParsedMs { get; set; }
     public double? QueuedMs { get; set; }
     public double? DispatchedMs { get; set; }
+    public int? TokensCharged { get; set; }
+    public bool? HandlerSucceeded { get; set; }
+    public string? VerificationId { get; set; }
     public double? LatencyMs => AckMs.HasValue && SubmittedMs.HasValue ? AckMs-SubmittedMs : null;
     public double? EndToEndMs => AckMs.HasValue && ReceivedMs.HasValue ? AckMs-ReceivedMs : null;
     internal TaskCompletionSource<int> Completion = new(TaskCreationOptions.RunContinuationsAsynchronously);

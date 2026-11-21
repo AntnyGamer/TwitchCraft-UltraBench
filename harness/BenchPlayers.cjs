@@ -37,7 +37,7 @@ function isProtected (bot) {
   const resistance = bot.registry.effectsByName.Resistance.id
   const effect = bot.entity.effects[resistance]
   return bot.health === 20 && effect?.amplifier >= 4 &&
-    bot.entity.position.y >= 319 && bot.entity.position.y <= 321
+    bot.entity.position.y >= 299 && bot.entity.position.y <= 301
 }
 
 async function run (config, createBot = require('mineflayer').createBot, input = process.stdin, output = process.stdout) {

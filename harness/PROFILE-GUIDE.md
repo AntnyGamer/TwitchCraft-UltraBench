@@ -38,7 +38,7 @@ Minimum means **minimum execution/resource overhead** (features disabled or thro
 | Graceful shutdown timeout | 3 s | 5 s | 60 s | Only impacts close on slow/failing shutdown |
 | Empty-server shutdown | Short | Disabled | Disabled | Only matters in long sessions |
 
-The **isolated source synthetic test** applies these settings in a temporary copy (within supported code ranges) and DOES NOT change your TwitchCraft installation or account data. Several settings above cannot exert their full effects without a real Minecraft/Twitch session. The profile is a reproducible setting set, not proof that every possible setting is exercised.
+The **isolated source synthetic test** applies these settings in a temporary copy (within supported code ranges) and DOES NOT change your TwitchCraft installation or account data. All automated Minecraft command workloads intentionally override viewer/channel rate caps and the global game-command cooldown in that disposable copy, including the Minimum profile; otherwise the planned command rates would be rejected rather than measured. Several settings above cannot exert their full effects without a real Minecraft/Twitch session. The profile is a reproducible setting set, not proof that every possible setting is exercised.
 
 For the **guided 96-run real-world matrix**, the operator must apply and verify each profile and the independent 2/4/8/16 GB Java RAM allocation. The matrix makes only *operator-verified*, not automated, claims about these settings. Keep Minecraft view/simulation distance constant when comparing TwitchCraft-only overhead; vary them separately for total-system worst-case testing.
 
