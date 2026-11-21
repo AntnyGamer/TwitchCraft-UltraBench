@@ -4,6 +4,8 @@ const fs = require('node:fs')
 const readline = require('node:readline')
 const { testedVersions } = require('mineflayer/lib/version')
 const minecraftData = require('minecraft-data')
+const directionX = [1, 0, -1, 0]
+const directionZ = [0, 1, 0, -1]
 
 function checkVersion (version) {
   // Exact tested versions avoid silently substituting a different protocol.
@@ -28,7 +30,7 @@ function validateConfig (c) {
 function activeAt (seconds, fourPhase) { return !fourPhase || (seconds >= 240 && seconds < 1020) }
 function directionAt (distance, index) {
   const side = (Math.floor(distance / 128) + index) % 4
-  return [[1, 0], [0, 1], [-1, 0], [0, -1]][side]
+  return [directionX[side], directionZ[side]]
 }
 
 function isProtected (bot) {
