@@ -54,8 +54,9 @@ historical measurements. Existing evidence hashes, resume safeguards and private
 world isolation remain enforced. Use NEW results for the live-player revision.
 
 Preflight checks the bundled Windows x64 Node.js and player-module checksums
-and requires an exact Minecraft protocol match. The bundled prerelease
-simulator implements native 26.3 and uses the configured local 26.3 server.
+and requires an exact Minecraft protocol match. The pinned simulator supports
+26.1 but currently rejects 26.3; choose an explicit supported version and
+matching server JAR for isolated tests. Normal TwitchCraft config is unaffected.
 
 The early Normal_4GB_Low_rep1_P1 and Maximum_16GB_Heavy_rep1_P2 measurements
 are part of the 288-case matrix. ChatSpike_rep1_P2 checks the local IRC path
