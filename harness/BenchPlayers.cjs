@@ -115,7 +115,7 @@ async function run (config, createBot = require('mineflayer').createBot, input =
           await new Promise(resolve => setTimeout(resolve, Math.max(1, (240 - t) * 1000)))
           continue
         }
-        if (!armed || started === null || finished || !activeAt(t, c.fourPhase)) {
+        if (!armed || started === null || !activeAt(t, c.fourPhase)) {
           await new Promise(resolve => setTimeout(resolve, 25)); continue
         }
         const [dx, dz] = directionAt(s.distance, s.index)
