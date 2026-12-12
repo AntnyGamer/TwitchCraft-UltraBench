@@ -32,11 +32,11 @@ foreach($scenario in @(@{Count=1;Seconds=60;FourPhase=$false},@{Count=2;Seconds=
     $case=Join-Path $WorkFolder ('p'+$count+'_'+$seconds);[void][IO.Directory]::CreateDirectory($case)
     $nonce='a'*32
     $audit=[pscustomobject]@{SchemaVersion=5;PlayerSimulation=$true;ConnectedPlayer=$true;PlayerScenario='CreativeFlightSquare128-v2';PlayerCount=$count;PlayerNonce=$nonce;RequestedSeconds=$seconds;PhaseMode=$(if($fourPhase){'FourPhase'}else{'Fixed'})}
-    $plan=@{host='127.0.0.1';port=25597;count=$count;seconds=$seconds;fourPhase=$fourPhase;nonce=$nonce;version='26.1'}
+    $plan=@{host='127.0.0.1';port=25597;count=$count;seconds=$seconds;fourPhase=$fourPhase;nonce=$nonce;version='26.3'}
     $summary=[pscustomobject]@{Count=$count;Nonce=$nonce;Graceful=$true;Error=$null}
     Write-Json $plan 'player-plan.json';Write-Json @{Pid=42;StartUtcTicks=123;Nonce=$nonce} 'player-process.json';Write-Json $summary 'player-summary.json'
     $trace=@();$events=@();$ops=@()
-    foreach($type in @('ready','armed','started')){$events+=@{type=$type;pid=42;nonce=$nonce;count=$count;version='26.1';viewDistance=32}}
+    foreach($type in @('ready','armed','started')){$events+=@{type=$type;pid=42;nonce=$nonce;count=$count;version='26.3';viewDistance=32}}
     for($t=0;$t -lt $seconds;$t++){
         if($t -gt 0){
             $players=@()

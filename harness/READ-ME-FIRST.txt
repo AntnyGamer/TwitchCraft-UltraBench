@@ -205,7 +205,8 @@ MINECRAFT VERSION COMPATIBILITY
 -------------------------------
 The bundled player runtime has separate pinned compatibility stacks for
 Minecraft 26.3 (protocol 777), Minecraft 26.4 (protocol 778), and the
-previously supported versions. Source checkouts need the repository's
+previously supported 1.x versions. Minecraft 26.1 is no longer supported.
+Source checkouts need the repository's
 prepare_player_runtime.py; a plain npm ci installs only the legacy baseline.
 Run the benchmark from the complete package with a matching server version/JAR.
 Preflight checks exact native protocol support and refuses silent substitution.
@@ -214,7 +215,7 @@ PLAYER-RUNTIME-SOURCES.json. Use a matching local server JAR and accepted EULA.
 
 To benchmark a supported server without changing your normal saved config:
 
-  .\START-EVERYTHING.cmd -PreflightOnly -Source 'C:\src\TwitchCraft' -BenchmarkVersion '26.1' -BenchmarkServerJar 'C:\MC\server-26.1.jar'
+  .\START-EVERYTHING.cmd -PreflightOnly -Source 'C:\src\TwitchCraft' -BenchmarkVersion '26.3' -BenchmarkServerJar 'C:\MC\server-26.3.jar'
 
 Provide your own official matching server JAR. To select a JDK directly, add
 -BenchmarkJavaExe 'C:\Program Files\Java\jdk-25.0.2\bin\java.exe' and adjust the path.
@@ -222,7 +223,7 @@ The launcher resolves an Oracle Java launcher to its installed JDK.
 The benchmark uses the existing accepted EULA. For a short
 integration check of BOTH default counts, run:
 
-  .\Test-PlayersLive.ps1 -BenchmarkVersion '26.1' -BenchmarkServerJar 'C:\MC\server-26.1.jar'
+  .\Test-PlayersLive.ps1 -BenchmarkVersion '26.3' -BenchmarkServerJar 'C:\MC\server-26.3.jar'
 
 This builds an isolated instrumented app, then measures one minute with one
 player and one minute with two players. It does not run/complete the 397-case

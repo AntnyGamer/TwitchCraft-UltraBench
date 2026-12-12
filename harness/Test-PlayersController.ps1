@@ -41,7 +41,7 @@ Directory.CreateDirectory(Path.Combine(eventFailure,"player-events.jsonl"));
 var broken=new BenchPlayers(console,eventFailure,1,nonce);
 bool failedPromptly=false;
 using(var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(3))){
-    try {await broken.StartAsync("26.1",60,false,timeout.Token);}
+    try {await broken.StartAsync("26.3",60,false,timeout.Token);}
     catch(IOException ex){failedPromptly=ex.Message.Contains("Player event reader");}
     catch(OperationCanceledException){}
 }
@@ -51,7 +51,7 @@ Check(!broken.Graceful,"failed event writer was marked graceful");
 string stderrFailure=Path.Combine(root,"stderr-failure");Directory.CreateDirectory(stderrFailure);
 Directory.CreateDirectory(Path.Combine(stderrFailure,"player-stderr.txt"));
 var late=new BenchPlayers(console,stderrFailure,1,nonce);
-using(var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(5)))await late.StartAsync("26.1",60,false,timeout.Token);
+using(var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(5)))await late.StartAsync("26.3",60,false,timeout.Token);
 await late.DisposeAsync();
 Check(!late.Graceful,"late stderr writer failure was hidden by an early success verdict");
 using var summary=JsonDocument.Parse(File.ReadAllText(Path.Combine(stderrFailure,"player-summary.json")));
