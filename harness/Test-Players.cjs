@@ -11,6 +11,7 @@ for (const [version, protocol] of [['26.3', 777], ['26.4', 778]]) {
     const child = spawnSync(process.execPath, [require.resolve('./BenchPlayers.cjs'), '--check', version], { encoding: 'utf8' })
     assert.equal(child.status, 0, child.stderr)
     assert.equal(JSON.parse(child.stdout).protocol, protocol)
+    assert.doesNotThrow(() => validateConfig({ ...plan, version }))
   })
 }
 
@@ -20,7 +21,8 @@ test('refuse unsupported versions, external addresses and malformed workloads', 
   }
 })
 
-test('movement occupies normal and peak phases only', () => {
+test('movement respects fixed and four-phase measurement windows', () => {
+  assert.equal(activeAt(0, false), true)
   for (const t of [0, 239.99, 1020, 1199.99]) assert.equal(activeAt(t, true), false)
   for (const t of [240, 660, 1019.99]) assert.equal(activeAt(t, true), true)
 })
