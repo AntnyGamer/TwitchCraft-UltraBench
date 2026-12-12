@@ -2,7 +2,7 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { spawnSync, spawn } = require('node:child_process')
-const { checkVersion, validateConfig, activeAt, directionAt, run } = require('./BenchPlayers.cjs')
+const { checkVersion, validateConfig, activeAt, directionAt, run, requireForVersion } = require('./BenchPlayers.cjs')
 if (process.argv[2] === '--controller-fixture') {
   const { EventEmitter } = require('node:events')
   class Point {
@@ -25,11 +25,19 @@ if (process.argv[2] === '--controller-fixture') {
 } else {
 const plan = { host: '127.0.0.1', port: 25597, count: 2, nonce: 'a'.repeat(32), version: '26.1', seconds: 120, fourPhase: false }
 test('supported version and exact private plan', () => { assert.equal(checkVersion('26.1').version, '26.1'); assert.equal(validateConfig(plan).count, 2) })
-test('26.3 is a native protocol target', () => {
-  const child = spawnSync(process.execPath, [require.resolve('./BenchPlayers.cjs'), '--check', '26.3'], { encoding: 'utf8' })
-  assert.equal(child.status, 0, child.stderr)
-  assert.equal(JSON.parse(child.stdout).version, '26.3')
-  assert.equal(JSON.parse(child.stdout).protocol, 777)
+for (const [version, protocol] of [['26.3', 777], ['26.4', 778]]) {
+  test(`${version} is a native protocol target`, () => {
+    const child = spawnSync(process.execPath, [require.resolve('./BenchPlayers.cjs'), '--check', version], { encoding: 'utf8' })
+    assert.equal(child.status, 0, child.stderr)
+    const info = JSON.parse(child.stdout)
+    assert.equal(info.version, version)
+    assert.equal(info.protocol, protocol)
+  })
+}
+test('26.4 uses a separate pinned Mineflayer dependency tree', () => {
+  assert.notEqual(requireForVersion('26.3').resolve('mineflayer'), requireForVersion('26.4').resolve('mineflayer'))
+  assert.notEqual(requireForVersion('26.3').resolve('minecraft-protocol'), requireForVersion('26.4').resolve('minecraft-protocol'))
+  assert.notEqual(requireForVersion('26.3').resolve('minecraft-data'), requireForVersion('26.4').resolve('minecraft-data'))
 })
 test('reject unsupported version instead of protocol substitution', () => {
   assert.throws(() => checkVersion('26.999'), /not supported/)
@@ -72,13 +80,15 @@ test('actual controller honors elapsed monitor time and stops movement at the de
   assert.ok(sample.elapsedMs >= 2400, 'client restarted measurement clock at zero')
   assert.ok(sample.players[0].moves > 0 && sample.players[0].moves <= 12, 'client kept moving past the measured deadline')
 })
-test('pinned Mineflayer settings plugin transmits a numeric 32-chunk request', () => {
-  const { EventEmitter } = require('node:events')
-  const client = new EventEmitter(); let settings
-  client.write = (name, packet) => { if (name === 'settings') settings = packet }
-  const bot = { _client: client }
-  require('mineflayer/lib/plugins/settings')(bot, { viewDistance: 32 })
-  client.emit('login')
-  assert.equal(settings.viewDistance, 32)
-})
+for (const version of ['26.3', '26.4']) {
+  test(`${version} Mineflayer settings plugin transmits a numeric 32-chunk request`, () => {
+    const { EventEmitter } = require('node:events')
+    const client = new EventEmitter(); let settings
+    client.write = (name, packet) => { if (name === 'settings') settings = packet }
+    const bot = { _client: client }
+    requireForVersion(version)('mineflayer/lib/plugins/settings')(bot, { viewDistance: 32 })
+    client.emit('login')
+    assert.equal(settings.viewDistance, 32)
+  })
+}
 }

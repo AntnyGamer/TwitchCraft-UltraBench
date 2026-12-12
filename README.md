@@ -15,14 +15,16 @@ The Minecraft trials need a prepared server JAR beside its accepted EULA and a c
 
 ## Rebuild the executable
 
-Keep a copy of the original Reviewed-15 Windows x64 executable. The repacker checks that exact input, imports its compiled launcher and pinned player runtime, and installs the first-party harness files from this directory. Use Python 3.12 or newer.
+Keep a copy of the original Reviewed-15 Windows x64 executable. The repacker checks that exact input, imports its compiled launcher and verified Node executable, rebuilds both pinned dependency trees, and installs the first-party harness files from this directory. Use Python 3.12 or newer and Node.js with npm. The build requires network access to the locked registry packages and SHA-256-verified compatibility archives.
 
 ```powershell
 python .\build_exe.py 'C:\path\to\original\TwitchCraft-UltraBench.exe' .\TwitchCraft-UltraBench-Reviewed-16.exe
 .\TwitchCraft-UltraBench-Reviewed-16.exe --check
 ```
 
-The original launcher source is required to rebuild the bootstrap from source. This repository includes the benchmark scripts, their instrumentation and tests, and the repacker. The executable carries the third-party runtime from the verified original package.
+The original launcher source is required to rebuild the bootstrap from source. This repository includes the benchmark scripts, their instrumentation and tests, and the repacker. The executable carries the original verified Node executable and freshly assembled, checksummed player modules. Minecraft 26.3 (protocol 777) uses the existing compatibility forks; Minecraft 26.4 (protocol 778) uses the separately pinned upstream gameplay/protocol patches. The two stacks remain isolated because the newer fork does not support 26.3. Exact native protocol checks and loopback-only connections remain enforced.
+
+To reproduce and test the player runtime from a source checkout (without an original executable), run `python prepare_player_runtime.py --output <new-scratch-directory>`. The script uses both lockfiles, verifies the legacy overlay archive hashes, regenerates the data index, and runs the player tests. A plain `npm ci` is not the packaged runtime. The tracked `harness/PLAYER-RUNTIME.sha256` records the original archive's provenance; the repacker generates a fresh manifest for the actual payload.
 
 ## Real command-handling workload
 

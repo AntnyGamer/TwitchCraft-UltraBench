@@ -1,4 +1,4 @@
-"""Repack UltraBench without changing the launcher or third-party runtime."""
+"""Repack UltraBench with the original launcher and rebuilt pinned player modules."""
 
 import argparse
 import hashlib
@@ -9,42 +9,69 @@ import struct
 import tarfile
 import tempfile
 
+from prepare_player_runtime import prepare
+
 
 ORIGINAL_SHA256 = "6fbff62599e22f373f9f12ae3dc6bb5d8c3d5683271db325ac6c3d4ebe12ee23"
 ORIGINAL_PAYLOAD_SHA256 = "592E67E1D9FBD851AED4762DA138ABC415C63CC685D78AEA57074C27D7F01229"
 LAUNCHER_LENGTH = 18_944
 ORIGINAL_PAYLOAD_LENGTH = 29_248_412
-ADDED_FILES = {"Run-LogCases.ps1"}
+ADDED_FILES = {"Run-LogCases.ps1", "package-26.4.json", "package-26.4-lock.json"}
 
 
 def digest(data):
     return hashlib.sha256(data).hexdigest().upper()
 
 
-def read_harness(harness, upstream_checksums):
+def read_harness(harness, upstream_checksums, runtime_manifest):
     files = {}
     for line in upstream_checksums.decode("utf-8-sig").splitlines():
         _, name = line.split("  ", 1)
         files[name] = (harness / name).read_bytes()
     for name in sorted(ADDED_FILES):
         files[name] = (harness / name).read_bytes()
+    files["PLAYER-RUNTIME.sha256"] = runtime_manifest
     files["SHA256SUMS.txt"] = (
         "\n".join(f"{digest(data)}  {name}" for name, data in files.items()) + "\n"
     ).encode("ascii")
     return files
 
 
-def write_payload(original_payload, destination, harness):
+def runtime_checksums(original_manifest, modules):
+    # The verified input executable supplies the untouched bundled Node runtime.
+    retained = []
+    for line in original_manifest.decode("utf-8-sig").splitlines():
+        digest_text, name = line.split("  ", 1)
+        if name.startswith("player-runtime/"):
+            retained.append(f"{digest_text.lower()}  {name}")
+    if not any(line.endswith("  player-runtime/node.exe") for line in retained):
+        raise ValueError("The verified archive lacks the bundled Node checksum.")
+    for path in sorted(modules.rglob("*")):
+        if path.is_symlink():
+            raise ValueError(f"Unexpected symlink in rebuilt player runtime: {path}")
+        if path.is_file():
+            with path.open("rb") as source:
+                file_hash = hashlib.file_digest(source, "sha256").hexdigest()
+            retained.append(f"{file_hash}  node_modules/{path.relative_to(modules).as_posix()}")
+    return ("\n".join(sorted(retained)) + "\n").encode("ascii")
+
+
+def write_payload(original_payload, destination, harness, modules):
+    # Read both manifests from the verified original archive, not the source
+    # checkout. The original runtime manifest is retained in Git as provenance.
+    manifests = {}
     with tarfile.open(fileobj=lzma.LZMAFile(io.BytesIO(original_payload)), mode="r|") as original:
-        replacements = None
-        # The original checksum manifest supplies the first-party file list.
-        # It is small, so use a second archive pass to retain the original entry order.
         for entry in original:
-            if entry.name == "SHA256SUMS.txt":
-                replacements = read_harness(harness, original.extractfile(entry).read())
-                break
-    if replacements is None:
-        raise ValueError("Original archive is missing SHA256SUMS.txt.")
+            if entry.name in {"SHA256SUMS.txt", "PLAYER-RUNTIME.sha256"}:
+                manifests[entry.name] = original.extractfile(entry).read()
+                if len(manifests) == 2:
+                    break
+    if len(manifests) != 2:
+        raise ValueError("Original archive is missing a checksum manifest.")
+    replacements = read_harness(
+        harness, manifests["SHA256SUMS.txt"],
+        runtime_checksums(manifests["PLAYER-RUNTIME.sha256"], modules),
+    )
 
     with (
         tarfile.open(fileobj=lzma.LZMAFile(io.BytesIO(original_payload)), mode="r|") as original,
@@ -52,6 +79,8 @@ def write_payload(original_payload, destination, harness):
         tarfile.open(fileobj=compressed, mode="w|", format=tarfile.PAX_FORMAT) as updated,
     ):
         for entry in original:
+            if entry.name == "node_modules" or entry.name.startswith("node_modules/"):
+                continue
             if entry.name in replacements:
                 data = replacements.pop(entry.name)
                 entry.size = len(data)
@@ -66,6 +95,7 @@ def write_payload(original_payload, destination, harness):
             entry.size = len(data)
             entry.mode = 0o644
             updated.addfile(entry, io.BytesIO(data))
+        updated.add(modules, arcname="node_modules")
 
 
 def update_launcher(original, payload):
@@ -111,7 +141,8 @@ def main():
         raise ValueError("The original payload checksum is unexpected.")
     with tempfile.TemporaryDirectory(dir=args.work_directory, prefix="ultrabench-") as folder:
         packed = Path(folder) / "payload.tar.xz"
-        write_payload(original_payload, packed, args.harness)
+        modules = prepare(args.harness, Path(folder) / "players")
+        write_payload(original_payload, packed, args.harness, modules)
         payload = packed.read_bytes()
         launcher = update_launcher(original, payload)
         with args.output_exe.open("xb") as destination:
