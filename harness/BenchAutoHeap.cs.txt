@@ -66,7 +66,7 @@ public sealed partial class MainHandler
             !HasProperty("allow-flight", "true") ||
             !HasProperty("gamemode", "creative") ||
             !HasProperty("force-gamemode", "true") ||
-            (MinecraftVersionSupport.GetVersion(config.Server.MinecraftVersion).DataPackFormatMajor >= 57 && !HasProperty("pause-when-empty-seconds", "0")) ||
+            !HasProperty("pause-when-empty-seconds", "0") ||
             !HasProperty("enable-jmx-monitoring", "true") ||
             !HasProperty("rcon.port", "25598") ||
             string.IsNullOrWhiteSpace(config.Server.RCON.Password) ||
@@ -253,7 +253,7 @@ public partial class TwitchCraft
             // Vanilla diagnostic command is capability-tested before timing.
             // The report contains the server's applied/clamped values, rather
             // than merely rereading our requested server.properties file.
-            // perf start (1.18+) writes a diagnostic ZIP after ten seconds.
+            // perf start writes a diagnostic ZIP after ten seconds.
             // Its profiler is finished before our warmup/measurement begins.
             var debug=await console.ExecuteAsync("perf start","Setup",0,cts.Token);
             if (debug.Status!="Executed")

@@ -9,6 +9,16 @@ if(Test-Path -LiteralPath $WorkFolder){throw 'Choose a new regression work folde
 $assertions=0
 function Assert([bool]$Pass,[string]$Message){if(-not $Pass){throw $Message};$script:assertions++}
 function Reject([scriptblock]$Action,[string]$Label){$rejected=$false;try{& $Action | Out-Null}catch{$rejected=$true};Assert $rejected $Label}
+# Verify the version gate before the fast path can return a saved selection.
+foreach($v in @('1.18.2','1.19.4','1.20.6','1.21.11','26.1','26.1.0','26.2','26.5','26.999')){
+    Assert (-not (Test-BenchSupportedMinecraftVersion $v)) ('Unexpected supported version: '+$v)
+    Reject {Resolve-BenchServerInputs $v 'C:\unused.jar' 'C:\unused.exe' 'C:\unused'} ('Unsupported preflight version accepted: '+$v)
+}
+foreach($v in @('26.3','26.4')){
+    Assert (Test-BenchSupportedMinecraftVersion $v) ('Supported version rejected: '+$v)
+    $selected=Resolve-BenchServerInputs ($v+'.0') 'C:\unused.jar' 'C:\unused.exe' 'C:\unused'
+    Assert ($selected.Version -ceq $v) ('Saved version normalization failed: '+$v)
+}
 function Write-Json($Value,[string]$Name){[IO.File]::WriteAllText((Join-Path $case $Name),(ConvertTo-Json -InputObject $Value -Depth 15))}
 function Save-Trace([switch]$Raw){
     Write-Json $trace 'player-samples.json'
@@ -32,11 +42,11 @@ foreach($scenario in @(@{Count=1;Seconds=60;FourPhase=$false},@{Count=2;Seconds=
     $case=Join-Path $WorkFolder ('p'+$count+'_'+$seconds);[void][IO.Directory]::CreateDirectory($case)
     $nonce='a'*32
     $audit=[pscustomobject]@{SchemaVersion=5;PlayerSimulation=$true;ConnectedPlayer=$true;PlayerScenario='CreativeFlightSquare128-v2';PlayerCount=$count;PlayerNonce=$nonce;RequestedSeconds=$seconds;PhaseMode=$(if($fourPhase){'FourPhase'}else{'Fixed'})}
-    $plan=@{host='127.0.0.1';port=25597;count=$count;seconds=$seconds;fourPhase=$fourPhase;nonce=$nonce;version='26.1'}
+    $plan=@{host='127.0.0.1';port=25597;count=$count;seconds=$seconds;fourPhase=$fourPhase;nonce=$nonce;version='26.3'}
     $summary=[pscustomobject]@{Count=$count;Nonce=$nonce;Graceful=$true;Error=$null}
     Write-Json $plan 'player-plan.json';Write-Json @{Pid=42;StartUtcTicks=123;Nonce=$nonce} 'player-process.json';Write-Json $summary 'player-summary.json'
     $trace=@();$events=@();$ops=@()
-    foreach($type in @('ready','armed','started')){$events+=@{type=$type;pid=42;nonce=$nonce;count=$count;version='26.1';viewDistance=32}}
+    foreach($type in @('ready','armed','started')){$events+=@{type=$type;pid=42;nonce=$nonce;count=$count;version='26.3';viewDistance=32}}
     for($t=0;$t -lt $seconds;$t++){
         if($t -gt 0){
             $players=@()

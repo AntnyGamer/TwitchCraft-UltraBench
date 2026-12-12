@@ -37,8 +37,8 @@ REVIEWED-16
   remain available through the corresponding executable.
 
 - The ZIP includes Node.js for Windows x64 and the complete, pinned player
-  simulator. Its bundled patched Mineflayer stack supports native Minecraft
-  26.3 (protocol 777); a standard npm install does not include those patches.
+  simulator. Separate pinned Mineflayer stacks support native Minecraft
+  26.3 (protocol 777) and 26.4 (protocol 778).
   Preflight rejects unsupported protocols before a benchmark.
 - The repaired TwitchCraft checkout batches visible log updates at 50 ms
   intervals. The WPF probe still uses background priority and a two-second
@@ -203,17 +203,19 @@ Using another source revision measures that revision's dispatcher behavior.
 
 MINECRAFT VERSION COMPATIBILITY
 -------------------------------
-The bundled player runtime has pinned compatibility patches for native
-Minecraft 26.3 (protocol 777), as well as Minecraft 26.1. A fresh npm ci
-installs stock Mineflayer 4.39.0, NOT these bundled patches. Run the benchmark
-from the complete extracted ZIP and use a matching server version/JAR.
+The bundled player runtime has separate pinned compatibility stacks for
+Minecraft 26.3 (protocol 777) and Minecraft 26.4 (protocol 778) only.
+All other Minecraft versions are unsupported. Both require JDK 25.
+Source checkouts need the repository's
+prepare_player_runtime.py; a plain npm ci installs only the legacy baseline.
+Run the benchmark from the complete package with a matching server version/JAR.
 Preflight checks exact native protocol support and refuses silent substitution.
 The upstream commit pins and official Node.js hash are listed in
 PLAYER-RUNTIME-SOURCES.json. Use a matching local server JAR and accepted EULA.
 
 To benchmark a supported server without changing your normal saved config:
 
-  .\START-EVERYTHING.cmd -PreflightOnly -Source 'C:\src\TwitchCraft' -BenchmarkVersion '26.1' -BenchmarkServerJar 'C:\MC\server-26.1.jar'
+  .\START-EVERYTHING.cmd -PreflightOnly -Source 'C:\src\TwitchCraft' -BenchmarkVersion '26.3' -BenchmarkServerJar 'C:\MC\server-26.3.jar'
 
 Provide your own official matching server JAR. To select a JDK directly, add
 -BenchmarkJavaExe 'C:\Program Files\Java\jdk-25.0.2\bin\java.exe' and adjust the path.
@@ -221,7 +223,7 @@ The launcher resolves an Oracle Java launcher to its installed JDK.
 The benchmark uses the existing accepted EULA. For a short
 integration check of BOTH default counts, run:
 
-  .\Test-PlayersLive.ps1 -BenchmarkVersion '26.1' -BenchmarkServerJar 'C:\MC\server-26.1.jar'
+  .\Test-PlayersLive.ps1 -BenchmarkVersion '26.3' -BenchmarkServerJar 'C:\MC\server-26.3.jar'
 
 This builds an isolated instrumented app, then measures one minute with one
 player and one minute with two players. It does not run/complete the 397-case

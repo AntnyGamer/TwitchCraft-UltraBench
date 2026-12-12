@@ -18,6 +18,12 @@ jobs:
           distribution: temurin
           java-version: '21'
           problem-matcher: true
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: '24.22.2'
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.12'
 
       - name: Verify tracked harness checksums and JVM agent provenance
         shell: powershell
@@ -36,7 +42,9 @@ jobs:
               throw "Checksum mismatch: $name"
             }
           }
-          if ($seen.Count -ne 54) { throw "Expected 54 tracked harness files, got $($seen.Count)" }
+          $tracked = @(git ls-files -- harness | ForEach-Object { $_.Substring('harness/'.Length) } | Where-Object { $_ -ne 'SHA256SUMS.txt' })
+          if ($seen.Count -ne $tracked.Count) { throw "Harness checksum list does not match the tracked file count" }
+          foreach ($name in $tracked) { if (-not $seen.ContainsKey($name)) { throw "Missing checksum for tracked harness file: $name" } }
           $jarPath = (Resolve-Path -LiteralPath 'harness/BenchJvmAgent.jar').Path
           $extractPath = Join-Path $env:RUNNER_TEMP 'agent-provenance'
           New-Item -ItemType Directory -Path $extractPath -Force | Out-Null
@@ -75,6 +83,16 @@ jobs:
           $folder = Join-Path $env:RUNNER_TEMP ('report-fixtures-' + $env:GITHUB_RUN_ID + '-' + $env:GITHUB_RUN_ATTEMPT)
           & .\harness\Test-Reports.ps1 -WorkFolder $folder
           if (-not $?) { throw 'Offline report formatting fixtures failed' }
+
+      - name: Build and test both pinned player runtimes
+        shell: pwsh
+        run: |
+          python prepare_player_runtime.py --output (Join-Path $env:RUNNER_TEMP 'player-runtime-test')
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned player runtime tests failed' }
+          python -m unittest test_build_exe
+          if ($LASTEXITCODE -ne 0) { throw 'Runtime packaging tests failed' }
+          python test_player_bundle.py --runtime (Join-Path $env:RUNNER_TEMP 'player-runtime-test')
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged toolkit checks failed' }
 
       - name: Check JavaScript and Python syntax
         shell: pwsh

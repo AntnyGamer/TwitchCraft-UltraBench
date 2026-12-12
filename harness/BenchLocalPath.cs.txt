@@ -38,8 +38,7 @@ public sealed partial class MainHandler
 
         await dispatched.Task.WaitAsync(TimeSpan.FromSeconds(6), ct).ConfigureAwait(false);
         double dispatchCompletedMs = timer.Elapsed.TotalMilliseconds;
-        // Java 26.1 moved daytime queries to the repeating minecraft:day timeline.
-        string query = _minecraftVersionInfo?.DataPackFormatMajor >= 101 ? "time query minecraft:day" : "time query daytime";
+        string query = BenchDaytimeQuery;
         var daytime = await console.ExecuteAsync(query, "Setup", 0, ct, true).ConfigureAwait(false);
         double serverVerifiedMs = timer.Elapsed.TotalMilliseconds;
         int balance = Tokens.GetBalance(viewer);
@@ -65,8 +64,7 @@ public sealed partial class MainHandler
     internal int BenchNightCost => Commands.ScaleCost(15, 1);
     internal int BenchTrollCost => Commands.ScaleCost(5, 1);
     internal int BenchAnvilCost => Commands.ScaleCost(5, 1);
-    internal string BenchDaytimeQuery => _minecraftVersionInfo?.DataPackFormatMajor >= 101
-        ? "time query minecraft:day" : "time query daytime";
+    internal string BenchDaytimeQuery => "time query minecraft:day";
 
     private int BenchCommandCost(string command) => command switch
     {

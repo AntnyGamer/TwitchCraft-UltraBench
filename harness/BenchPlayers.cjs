@@ -2,21 +2,35 @@
 // Real protocol clients. Only the private loopback server is reachable here.
 const fs = require('node:fs')
 const readline = require('node:readline')
-const { testedVersions } = require('mineflayer/lib/version')
-const minecraftData = require('minecraft-data')
+const path = require('node:path')
+const { createRequire } = require('node:module')
+const modernRoot = path.join(__dirname, 'node_modules', 'ultrabench-26.4')
+const modernRequire = createRequire(path.join(modernRoot, 'package.json'))
+
+function requireForVersion (version) {
+  if (version !== '26.3' && version !== '26.4') throw new Error(`Minecraft ${version} is not supported by UltraBench. Supported versions: 26.3, 26.4.`)
+  if (version !== '26.4') return require
+  // Do not fall back to the incompatible legacy modules if this stack is missing.
+  for (const name of ['mineflayer', 'minecraft-data', 'minecraft-protocol']) {
+    const resolved = modernRequire.resolve(`${name}/package.json`)
+    if (!resolved.startsWith(modernRoot + path.sep)) throw new Error('The bundled Minecraft 26.4 runtime is incomplete. Rebuild or extract the complete package.')
+  }
+  return modernRequire
+}
 const directionX = [1, 0, -1, 0]
 const directionZ = [0, 1, 0, -1]
 
 function checkVersion (version) {
+  const load = requireForVersion(version)
+  const { testedVersions } = load('mineflayer/lib/version')
+  const minecraftData = load('minecraft-data')
   // Exact tested versions avoid silently substituting a different protocol.
-  if (!testedVersions.includes(version) || !/^(1\.(18|19|20|21)(\.|$)|26\.)/.test(version)) {
-    throw new Error(`Minecraft ${version} is not supported by this player simulator. Tested versions: ${testedVersions.filter(v => /^(1\.(18|19|20|21)(\.|$)|26\.)/.test(v)).join(', ')}. Use -BenchmarkVersion and -BenchmarkServerJar for a supported disposable server; your normal configuration is unchanged.`)
-  }
+  if (!testedVersions.includes(version)) throw new Error(`The pinned Mineflayer runtime does not support Minecraft ${version}.`)
   const data = minecraftData(version)
-  if (!data || data.version.minecraftVersion !== version || !Number.isInteger(data.version.version)) {
+  if (!data || data.version.minecraftVersion !== version || data.version.version !== (version === '26.3' ? 777 : 778)) {
     throw new Error(`Native protocol data for Minecraft ${version} is missing from the bundled simulator.`)
   }
-  return { version, protocol: data.version.version, mineflayer: require('mineflayer/package.json').version, node: process.version }
+  return { version, protocol: data.version.version, mineflayer: load('mineflayer/package.json').version, node: process.version }
 }
 
 function validateConfig (c) {
@@ -40,8 +54,9 @@ function isProtected (bot) {
     bot.entity.position.y >= 299 && bot.entity.position.y <= 301
 }
 
-async function run (config, createBot = require('mineflayer').createBot, input = process.stdin, output = process.stdout) {
+async function run (config, createBot, input = process.stdin, output = process.stdout) {
   const c = validateConfig(config)
+  createBot ??= requireForVersion(c.version)('mineflayer').createBot
   const states = []
   let stopping = false; let armed = false; let started = null; let finished = false; let startOffsetMs = 0
   const elapsed = () => started === null ? 0 : Number(process.hrtime.bigint() - started) / 1e9 + startOffsetMs / 1000
@@ -154,4 +169,4 @@ if (require.main === module) {
     else throw new Error('Usage: node BenchPlayers.cjs --check VERSION | --run PRIVATE_PLAN.json')
   } catch (error) { console.error(error.message); process.exitCode = 1 }
 }
-module.exports = { checkVersion, validateConfig, activeAt, directionAt, run }
+module.exports = { checkVersion, validateConfig, activeAt, directionAt, run, requireForVersion }

@@ -98,7 +98,7 @@ paused/helper-process results are not comparable.
 
 ## Continuous ticking and native tick performance
 
-For versions that support it, pause-when-empty-seconds=0 is verified before Java
+For both supported Minecraft versions, pause-when-empty-seconds=0 is verified before Java
 launches. A forced loaded chunk at 0,0 is acknowledged and queried before timing.
 Acknowledged time-query-gametime heartbeats must advance throughout the interval
 with no >2.5s gap, and stdout must contain no pause messages. Time-set-day payloads

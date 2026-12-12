@@ -62,8 +62,8 @@ world isolation remain enforced. Use NEW results for the live-player revision.
 
 Preflight verifies bundled Windows x64 Node.js and player-module checksums
 and requires an exact Minecraft protocol match. Its patched Mineflayer stack
-supports native 26.3 protocol 777 as well as 26.1; a fresh stock npm install
-does not contain those compatibility pins. Choose a matching server version/JAR.
+supports only native 26.3 (protocol 777) and 26.4 (protocol 778), with JDK 25.
+A fresh stock npm install lacks the compatibility pins. Choose a matching server version/JAR.
 Normal TwitchCraft config is unaffected.
 
 The early Normal_4GB_Low_rep1_P1 and Maximum_16GB_Heavy_rep1_P2 measurements
