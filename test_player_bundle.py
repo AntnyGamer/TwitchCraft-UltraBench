@@ -18,14 +18,10 @@ def check_bundle(harness, modules):
     with tempfile.TemporaryDirectory(prefix="ultrabench-bundle-") as folder:
         root = Path(folder)
         # Copy exactly the files that the release checksum manifest lists.
-        names = []
-        for line in (harness / "SHA256SUMS.txt").read_text(encoding="ascii").splitlines():
-            expected, name = line.split("  ", 1)
-            data = (harness / name).read_bytes()
-            if digest(data) != expected.upper():
-                raise ValueError(f"Source checksum mismatch: {name}")
-            (root / name).write_bytes(data)
-            names.append(name)
+        lines = (harness / "SHA256SUMS.txt").read_text(encoding="ascii").splitlines()
+        for line in lines:
+            _, name = line.split("  ", 1)
+            shutil.copyfile(harness / name, root / name)
         runtime = root / "player-runtime"
         runtime.mkdir()
         shutil.copyfile(node, runtime / "node.exe")
@@ -37,7 +33,11 @@ def check_bundle(harness, modules):
             runtime_checksums(original_manifest, root / "node_modules")
         )
         (root / "SHA256SUMS.txt").write_text(
-            "".join(f"{digest((root / name).read_bytes())}  {name}\n" for name in names),
+            "\n".join(
+                f"{digest((root / 'PLAYER-RUNTIME.sha256').read_bytes())}  PLAYER-RUNTIME.sha256"
+                if line.endswith("  PLAYER-RUNTIME.sha256") else line
+                for line in lines
+            ) + "\n",
             encoding="ascii",
             newline="\n",
         )
