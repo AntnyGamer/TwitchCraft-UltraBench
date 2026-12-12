@@ -1,6 +1,7 @@
 """Exercise the packaged PowerShell checker against a complete rebuilt runtime."""
 import argparse
 import hashlib
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -40,9 +41,12 @@ def check_bundle(harness, modules):
             encoding="ascii",
             newline="\n",
         )
+        # A PowerShell 7 parent can supply a module path that hides the
+        # Windows PowerShell 5.1 built-in modules. Let the child rebuild it.
+        env = {key: value for key, value in os.environ.items() if key.lower() != 'psmodulepath'}
         subprocess.run(
             [powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(root / "CHECK-TOOL.ps1")],
-            cwd=root, check=True,
+            cwd=root, check=True, env=env,
         )
         subprocess.run([str(runtime / "node.exe"), "--test", "Test-Players.cjs"], cwd=root, check=True)
 
