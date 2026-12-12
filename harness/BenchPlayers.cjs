@@ -8,7 +8,7 @@ const modernRoot = path.join(__dirname, 'node_modules', 'ultrabench-26.4')
 const modernRequire = createRequire(path.join(modernRoot, 'package.json'))
 
 function requireForVersion (version) {
-  if (version === '26.1' || version === '26.1.0') throw new Error(`Minecraft ${version} is no longer supported by UltraBench. Use Minecraft 26.3 or 26.4.`)
+  if (version !== '26.3' && version !== '26.4') throw new Error(`Minecraft ${version} is not supported by UltraBench. Supported versions: 26.3, 26.4.`)
   if (version !== '26.4') return require
   // Do not fall back to the incompatible legacy modules if this stack is missing.
   for (const name of ['mineflayer', 'minecraft-data', 'minecraft-protocol']) {
@@ -25,11 +25,9 @@ function checkVersion (version) {
   const { testedVersions } = load('mineflayer/lib/version')
   const minecraftData = load('minecraft-data')
   // Exact tested versions avoid silently substituting a different protocol.
-  if (!testedVersions.includes(version) || !/^(1\.(18|19|20|21)(\.|$)|26\.)/.test(version)) {
-    throw new Error(`Minecraft ${version} is not supported by this player simulator. Tested versions: ${[...new Set([...testedVersions.filter(v => v !== '26.1' && /^(1\.(18|19|20|21)(\.|$)|26\.)/.test(v)), '26.4'])].join(', ')}. Use -BenchmarkVersion and -BenchmarkServerJar for a supported disposable server; your normal configuration is unchanged.`)
-  }
+  if (!testedVersions.includes(version)) throw new Error(`The pinned Mineflayer runtime does not support Minecraft ${version}.`)
   const data = minecraftData(version)
-  if (!data || data.version.minecraftVersion !== version || !Number.isInteger(data.version.version)) {
+  if (!data || data.version.minecraftVersion !== version || data.version.version !== (version === '26.3' ? 777 : 778)) {
     throw new Error(`Native protocol data for Minecraft ${version} is missing from the bundled simulator.`)
   }
   return { version, protocol: data.version.version, mineflayer: load('mineflayer/package.json').version, node: process.version }

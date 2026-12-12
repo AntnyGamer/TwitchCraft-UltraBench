@@ -133,6 +133,9 @@ function Read-BenchJarMetadata($Archive,[string]$Name) {
     $reader=[IO.StreamReader]::new($entry.Open())
     try {return $reader.ReadToEnd()} finally {$reader.Dispose()}
 }
+function Test-BenchSupportedMinecraftVersion([string]$Version) {
+    return $Version -cin @('26.3','26.4')
+}
 function Get-BenchServerJarInfo([string]$Path) {
     $file=$null;$archive=$null
     try {
@@ -147,13 +150,9 @@ function Get-BenchServerJarInfo([string]$Path) {
         $metadata=Read-BenchJarMetadata $archive 'version.json' | ConvertFrom-Json
         if((Get-BenchConfigField $metadata 'id') -cne $version){return}
         $major=Get-BenchConfigField $metadata 'java_version'
-        if(-not $major){
-            $major=if($version -match '^26\.'){25}
-                elseif([version]$version -ge [version]'1.20.5'){21}
-                else {17}
-        }
-        if([string]$major -notmatch '^(17|21|25)$'){return}
-        return [pscustomobject]@{Version=$version;JavaMajor=[int]$major}
+        if(-not $major -and (Test-BenchSupportedMinecraftVersion $version)){$major=25}
+        if((Test-BenchSupportedMinecraftVersion $version) -and [string]$major -ne '25'){return}
+        return [pscustomobject]@{Version=$version;JavaMajor=$major}
     } catch {}
     finally {
         if($null -ne $archive){$archive.Dispose()}
@@ -195,7 +194,7 @@ function Get-BenchServerSetupHelp([string]$Reason) {
 $Reason
 
 Set up Minecraft in the regular TwitchCraft app
-1. Install the Windows x64 JDK for the version you want. TwitchCraft uses JDK 21 for Minecraft 1.20.5 through 1.21.11 and JDK 25 for Minecraft 26.3 and 26.4 in UltraBench.
+1. Install the Windows x64 JDK 25. UltraBench supports only Minecraft 26.3 and 26.4.
    Oracle Windows x64 Installer: https://www.oracle.com/java/technologies/downloads/
 2. Extract the TwitchCraft app release ZIP, keeping the files together, and open TwitchCraft.exe from the extracted folder.
 3. In Setup, choose your Minecraft version and enter your Twitch channel. Leave the bind IP at its default. Click Authorize Twitch and finish approval in your browser using the bot account.
@@ -208,7 +207,8 @@ Keep that server's JAR and its already accepted eula.txt together. UltraBench ch
 "@
 }
 function Resolve-BenchServerInputs([string]$Version,[string]$ServerJar,[string]$JavaExe,[string]$Directory,[switch]$VerifyRuntime) {
-    if($Version -match '^26\.1(?:\.0)?$'){throw 'Minecraft 26.1 is no longer supported by UltraBench. Select Minecraft 26.3 or 26.4.'}
+    $Version=$Version -replace '^(26\.[34])\.0$','$1'
+    if($Version -and -not (Test-BenchSupportedMinecraftVersion $Version)){throw "Minecraft $Version is not supported by UltraBench. Select Minecraft 26.3 or 26.4."}
     if($ServerJar){$ServerJar=[IO.Path]::GetFullPath($ServerJar)}
     if($Directory){$Directory=[IO.Path]::GetFullPath($Directory)}
     if($JavaExe){$JavaExe=[IO.Path]::GetFullPath($JavaExe)}
@@ -233,16 +233,17 @@ function Resolve-BenchServerInputs([string]$Version,[string]$ServerJar,[string]$
     $preferredVersion=$Version
     if(-not $preferredVersion -and -not $Directory){$preferredVersion=Get-BenchConfigField $server 'MinecraftVersion'}
     $preferredVersion=$preferredVersion -replace '^(26\.\d+)\.0$','$1'
-    if($preferredVersion -eq '26.1'){throw 'Minecraft 26.1 is no longer supported by UltraBench. Supply -BenchmarkVersion and -BenchmarkServerJar for Minecraft 26.3 or 26.4.'}
+    if($preferredVersion -and -not (Test-BenchSupportedMinecraftVersion $preferredVersion)){throw "Minecraft $preferredVersion is not supported by UltraBench. Supply -BenchmarkVersion and -BenchmarkServerJar for Minecraft 26.3 or 26.4."}
     $configuredJava=Get-BenchConfigField (Get-BenchConfigField $server 'Java') 'ExecutablePath'
     Add-Type -AssemblyName System.IO.Compression
     $folders=if($Directory){@($Directory)}
         elseif($ServerJar){@([IO.Path]::GetDirectoryName($ServerJar),$savedDirectory,$defaultDirectory)}
         else {Get-BenchServerSearchFolders $savedDirectory $savedJar $defaultDirectory}
-    $retiredVersionFound=$false
+    $unsupportedVersionFound=$false
     $eulaMissing=$null
     $jdkMissing=$null
-    $javaByMajor=@{}
+    $java=$null
+    $javaChecked=$false
     foreach($folder in $folders | Where-Object {$_} | Select-Object -Unique){
         if(-not [IO.Directory]::Exists($folder)){continue}
         $jars=if($ServerJar){@($ServerJar)}
@@ -256,16 +257,16 @@ function Resolve-BenchServerInputs([string]$Version,[string]$ServerJar,[string]$
             if(-not [IO.File]::Exists($jar)){continue}
             $info=Get-BenchServerJarInfo $jar
             if(-not $info -or ($preferredVersion -and $info.Version -cne $preferredVersion)){continue}
-            if($info.Version -match '^26\.1(?:\.0)?$'){$retiredVersionFound=$true;continue}
+            if(-not (Test-BenchSupportedMinecraftVersion $info.Version)){$unsupportedVersionFound=$true;continue}
             if(-not (Test-BenchAcceptedEula $folder)){
                 if(-not $eulaMissing){$eulaMissing=Join-Path $folder 'eula.txt'}
                 continue
             }
-            if(-not $javaByMajor.ContainsKey($info.JavaMajor)){
-                $javaByMajor[$info.JavaMajor]=if($JavaExe){Find-BenchJava $JavaExe $info.JavaMajor -Explicit}
-                    else {Find-BenchJava $configuredJava $info.JavaMajor}
+            if(-not $javaChecked){
+                $java=if($JavaExe){Find-BenchJava $JavaExe 25 -Explicit}
+                    else {Find-BenchJava $configuredJava 25}
+                $javaChecked=$true
             }
-            $java=$javaByMajor[$info.JavaMajor]
             if(-not $java){
                 if(-not $jdkMissing){
                     $jdkMissing="Minecraft $($info.Version) at $jar needs the Windows x64 JDK $($info.JavaMajor)."
@@ -280,7 +281,7 @@ function Resolve-BenchServerInputs([string]$Version,[string]$ServerJar,[string]$
             return [pscustomobject]@{Directory=$folder;Version=$info.Version;Jar=$jar;Java=$java}
         }
     }
-    if($retiredVersionFound -and -not $jdkMissing -and -not $eulaMissing){throw 'Minecraft 26.1 is no longer supported by UltraBench. Select Minecraft 26.3 or 26.4.'}
+    if($unsupportedVersionFound -and -not $jdkMissing -and -not $eulaMissing){throw 'No supported Minecraft server found. UltraBench supports only Minecraft 26.3 and 26.4.'}
     if($jdkMissing){throw ($jdkMissing+"`nhttps://www.oracle.com/java/technologies/downloads/")}
     $reason=if($eulaMissing){"Minecraft server JAR found. An accepted Minecraft EULA is needed at $eulaMissing."}
         elseif($ServerJar){"The selected JAR could not be read as a Minecraft $Version server: $ServerJar"}

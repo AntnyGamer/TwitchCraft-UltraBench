@@ -39,21 +39,15 @@ test('26.4 uses a separate pinned Mineflayer dependency tree', () => {
   assert.notEqual(requireForVersion('26.3').resolve('minecraft-protocol'), requireForVersion('26.4').resolve('minecraft-protocol'))
   assert.notEqual(requireForVersion('26.3').resolve('minecraft-data'), requireForVersion('26.4').resolve('minecraft-data'))
 })
-test('Minecraft 26.1 and its .0 alias are rejected before bot creation', async () => {
-  for (const version of ['26.1', '26.1.0']) {
-    assert.throws(() => checkVersion(version), /no longer supported/)
-    assert.throws(() => validateConfig({ ...plan, version }), /no longer supported/)
-    await assert.rejects(run({ ...plan, version }, () => assert.fail('bot must not be created')), /no longer supported/)
-    const child = spawnSync(process.execPath, [require.resolve('./BenchPlayers.cjs'), '--check', version], { encoding: 'utf8' })
+test('Only Minecraft 26.3 and 26.4 may create bots', async () => {
+  for (const version of ['1.18.2', '1.19.4', '1.20.6', '1.21.11', '26.1', '26.1.0', '26.2', '26.5', '26.999', '26.3.0', '', null]) {
+    assert.throws(() => checkVersion(version), /not supported/)
+    assert.throws(() => validateConfig({ ...plan, version }), /not supported/)
+    await assert.rejects(run({ ...plan, version }, () => assert.fail('bot must not be created')), /not supported/)
+    const child = spawnSync(process.execPath, [require.resolve('./BenchPlayers.cjs'), '--check', String(version)], { encoding: 'utf8' })
     assert.equal(child.status, 1)
-    assert.match(child.stderr, /no longer supported/)
+    assert.match(child.stderr, /Supported versions: 26\.3, 26\.4\./)
   }
-})
-test('reject unsupported version instead of protocol substitution', () => {
-  assert.throws(() => checkVersion('26.999'), /not supported/)
-  const child = spawnSync(process.execPath, [require.resolve('./BenchPlayers.cjs'), '--check', '26.999'], { encoding: 'utf8' })
-  assert.equal(child.status, 1); assert.match(child.stderr, /26\.999.*not supported/)
-  assert.doesNotMatch(child.stderr, /(?:^|[, ])26\.1(?:,|\s|$)/)
 })
 test('refuse external addresses and malformed workloads', () => {
   for (const change of [{ host: 'example.com' }, { host: '0.0.0.0' }, { port: 25565 }, { count: 0 }, { count: 9 }, { count: 1.5 }, { nonce: '' }, { seconds: 0 }, { fourPhase: true }]) {

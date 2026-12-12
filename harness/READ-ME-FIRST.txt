@@ -204,8 +204,8 @@ Using another source revision measures that revision's dispatcher behavior.
 MINECRAFT VERSION COMPATIBILITY
 -------------------------------
 The bundled player runtime has separate pinned compatibility stacks for
-Minecraft 26.3 (protocol 777), Minecraft 26.4 (protocol 778), and the
-previously supported 1.x versions. Minecraft 26.1 is no longer supported.
+Minecraft 26.3 (protocol 777) and Minecraft 26.4 (protocol 778) only.
+All other Minecraft versions are unsupported. Both require JDK 25.
 Source checkouts need the repository's
 prepare_player_runtime.py; a plain npm ci installs only the legacy baseline.
 Run the benchmark from the complete package with a matching server version/JAR.
