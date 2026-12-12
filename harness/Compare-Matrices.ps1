@@ -362,8 +362,9 @@ try {
             $diff = [double]$b.Mean-[double]$a.Mean
             $pct = if ($a.Mean -ne 0.0) { 100.0*$diff/[Math]::Abs([double]$a.Mean) } else { $null }
             $status = if ($a.Count -lt 3 -or $b.Count -lt 3) { 'Exploratory (<3 repetitions)' } else { 'Repeated data; not proof of significance' }
+            $queueAttempts=$baseline.Kind -eq 'Synthetic' -and $def.Field -eq 'DiagnosticOperationsPerSecond' -and ($key.Split('|')[2] -eq 'Queue')
             $records.Add([pscustomobject]@{
-                Scenario=$key;Metric=$def.Name;Direction=$def.Direction
+                Scenario=$key;Metric=$(if($queueAttempts){'Queue submission attempts/s (includes rejections)'}else{$def.Name});Direction=$(if($queueAttempts){'Neutral'}else{$def.Direction})
                 BaselineN=$a.Count;CandidateN=$b.Count
                 BaselineMean=$a.Mean;BaselineRunStdDev=$a.StdDev
                 CandidateMean=$b.Mean;CandidateRunStdDev=$b.StdDev
