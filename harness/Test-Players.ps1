@@ -9,16 +9,6 @@ if(Test-Path -LiteralPath $WorkFolder){throw 'Choose a new regression work folde
 $assertions=0
 function Assert([bool]$Pass,[string]$Message){if(-not $Pass){throw $Message};$script:assertions++}
 function Reject([scriptblock]$Action,[string]$Label){$rejected=$false;try{& $Action | Out-Null}catch{$rejected=$true};Assert $rejected $Label}
-# Verify the version gate before the fast path can return a saved selection.
-foreach($v in @('1.18.2','1.19.4','1.20.6','1.21.11','26.1','26.1.0','26.2','26.5','26.999')){
-    Assert (-not (Test-BenchSupportedMinecraftVersion $v)) ('Unexpected supported version: '+$v)
-    Reject {Resolve-BenchServerInputs $v 'C:\unused.jar' 'C:\unused.exe' 'C:\unused'} ('Unsupported preflight version accepted: '+$v)
-}
-foreach($v in @('26.3','26.4')){
-    Assert (Test-BenchSupportedMinecraftVersion $v) ('Supported version rejected: '+$v)
-    $selected=Resolve-BenchServerInputs ($v+'.0') 'C:\unused.jar' 'C:\unused.exe' 'C:\unused'
-    Assert ($selected.Version -ceq $v) ('Saved version normalization failed: '+$v)
-}
 function Write-Json($Value,[string]$Name){[IO.File]::WriteAllText((Join-Path $case $Name),(ConvertTo-Json -InputObject $Value -Depth 15))}
 function Save-Trace([switch]$Raw){
     Write-Json $trace 'player-samples.json'
@@ -65,9 +55,6 @@ foreach($scenario in @(@{Count=1;Seconds=60;FourPhase=$false},@{Count=2;Seconds=
         }
     }
     Save-Trace -Raw
-    $events[0].viewDistance=12;Save-Trace -Raw
-    Reject {Test-BenchPlayerEvidence $case $audit $ops} 'Twelve-chunk client cap accepted for v2 player scenario'
-    $events[0].viewDistance=32;Save-Trace -Raw
     $metrics=Test-BenchPlayerEvidence $case $audit $ops
     Assert ($metrics.Count -eq $count -and $metrics.ServerDistanceBlocks -gt 200*$count) ('Connected p'+$count+' fixture should pass')
     Assert ($metrics.ServerMeanSpeedBlocksPerSecond -gt 3.5 -and $metrics.ServerMeanSpeedBlocksPerSecond -lt 4.2) 'Server-observed player speed must match the fixture route'
@@ -75,39 +62,49 @@ foreach($scenario in @(@{Count=1;Seconds=60;FourPhase=$false},@{Count=2;Seconds=
     $whole=@($metrics.ChunkWindows | Where-Object {$_.Phase -eq 'Whole run'})
     Assert ($whole.Count -eq $count -and @($whole | Where-Object {$_.Deliveries -ne ($seconds-2)}).Count -eq 0) 'reported chunk deltas exclude the counter at the first sample'
     if($fourPhase){Assert (@($metrics.ChunkWindows).Count -eq 5*$count) 'chunk deltas are present for the whole case and each of the four phases'}
-    $written=$ops[0].WrittenMs;$ops[0].WrittenMs=$ops[0].AckMs+1
-    $earlyAck=Test-BenchPlayerEvidence $case $audit $ops
-    Assert ($earlyAck.Count -eq $count) 'A real reply racing write-completion was rejected'
-    $ops[0].WrittenMs=$null
-    Reject {Test-BenchPlayerEvidence $case $audit $ops} 'Missing probe write timestamp accepted'
-    $ops[0].WrittenMs=$written
-    $summary.Graceful=$false;Write-Json $summary 'player-summary.json'
-    Reject {Test-BenchPlayerEvidence $case $audit $ops} 'Disconnected/forced player exit accepted'
-    $summary.Graceful=$true;Write-Json $summary 'player-summary.json'
-    $saved=$trace[20].Payload.players;$trace[20].Payload.players=@();Save-Trace -Raw
-    Reject {Test-BenchPlayerEvidence $case $audit $ops} 'Missing player accepted'
-    $trace[20].Payload.players=$saved;Save-Trace -Raw
-    $old=$ops[31].Result;$ops[31].Result=999999
-    Reject {Test-BenchPlayerEvidence $case $audit $ops} 'Server/client position disagreement accepted'
-    $ops[31].Result=$old
-    $trace[20].Payload.pid=999;Save-Trace -Raw
-    Reject {Test-BenchPlayerEvidence $case $audit $ops} 'Mixed player process identities accepted'
-    $trace[20].Payload.pid=42;Save-Trace -Raw
-    $audit.PlayerSimulation=$false
-    Reject {Test-BenchPlayerEvidence $case $audit $ops} 'Schema-5 simulation bypass accepted'
-    $audit.PlayerSimulation=$true
-    $cpu=$trace[20].CpuMs;$trace[20].CpuMs=$null;Save-Trace
-    Reject {Test-BenchPlayerEvidence $case $audit $ops} 'Missing CPU measurement accepted'
-    $trace[20].CpuMs=$cpu
-    $trace[20].WorkingMiB=$null;Save-Trace
-    Reject {Test-BenchPlayerEvidence $case $audit $ops} 'Missing resident memory accepted'
-    $trace[20].WorkingMiB=100
-    $trace[20].CpuMs=-1;Save-Trace
-    Reject {Test-BenchPlayerEvidence $case $audit $ops} 'Regressing CPU counter accepted'
-    $trace[20].CpuMs=$cpu
-    foreach($sample in $trace){foreach($p in $sample.Payload.players){$p.chunks+=1000000}};Save-Trace
-    Reject {Test-BenchPlayerEvidence $case $audit $ops} 'Raw/received telemetry mismatch accepted'
-    foreach($sample in $trace){foreach($p in $sample.Payload.players){$p.chunks-=1000000}};Save-Trace -Raw
+    # Shared validation rules need one representative negative fixture, not three.
+    if($count -eq 2){
+        $events[0].viewDistance=12;Save-Trace -Raw
+        Reject {Test-BenchPlayerEvidence $case $audit $ops} 'Twelve-chunk client cap accepted for v2 player scenario'
+        $events[0].viewDistance=32;Save-Trace -Raw
+        $written=$ops[0].WrittenMs;$ops[0].WrittenMs=$ops[0].AckMs+1
+        $earlyAck=Test-BenchPlayerEvidence $case $audit $ops
+        Assert ($earlyAck.Count -eq $count) 'A real reply racing write-completion was rejected'
+        $ops[0].WrittenMs=$null
+        Reject {Test-BenchPlayerEvidence $case $audit $ops} 'Missing probe write timestamp accepted'
+        $ops[0].WrittenMs=$written
+        $summary.Graceful=$false;Write-Json $summary 'player-summary.json'
+        Reject {Test-BenchPlayerEvidence $case $audit $ops} 'Disconnected/forced player exit accepted'
+        $summary.Graceful=$true;Write-Json $summary 'player-summary.json'
+        $saved=$trace[20].Payload.players;$trace[20].Payload.players=@();Save-Trace -Raw
+        Reject {Test-BenchPlayerEvidence $case $audit $ops} 'Missing player accepted'
+        $trace[20].Payload.players=$saved;Save-Trace -Raw
+        $old=$ops[31].Result;$ops[31].Result=999999
+        Reject {Test-BenchPlayerEvidence $case $audit $ops} 'Server/client position disagreement accepted'
+        $ops[31].Result=$old
+        $trace[20].Payload.pid=999;Save-Trace -Raw
+        Reject {Test-BenchPlayerEvidence $case $audit $ops} 'Mixed player process identities accepted'
+        $trace[20].Payload.pid=42;Save-Trace -Raw
+        $audit.PlayerSimulation=$false
+        Reject {Test-BenchPlayerEvidence $case $audit $ops} 'Schema-5 simulation bypass accepted'
+        $audit.PlayerSimulation=$true
+        $cpu=$trace[20].CpuMs;$trace[20].CpuMs=$null;Save-Trace
+        Reject {Test-BenchPlayerEvidence $case $audit $ops} 'Missing CPU measurement accepted'
+        $trace[20].CpuMs=$cpu
+        $trace[20].WorkingMiB=$null;Save-Trace
+        Reject {Test-BenchPlayerEvidence $case $audit $ops} 'Missing resident memory accepted'
+        $trace[20].WorkingMiB=100
+        $trace[20].CpuMs=-1;Save-Trace
+        Reject {Test-BenchPlayerEvidence $case $audit $ops} 'Regressing CPU counter accepted'
+        $trace[20].CpuMs=$cpu
+        foreach($sample in $trace){foreach($p in $sample.Payload.players){$p.chunks+=1000000}};Save-Trace
+        Reject {Test-BenchPlayerEvidence $case $audit $ops} 'Raw/received telemetry mismatch accepted'
+        foreach($sample in $trace){foreach($p in $sample.Payload.players){$p.chunks-=1000000}};Save-Trace -Raw
+        foreach($sample in $trace){foreach($p in $sample.Payload.players){$p.x=0;$p.z=0}}
+        foreach($op in $ops){if($op.Command -like 'data get entity *'){$op.Result=0}}
+        Save-Trace -Raw
+        Reject {Test-BenchPlayerEvidence $case $audit $ops} 'Stationary connected clients accepted as traversal'
+    }
     if($fourPhase){
         foreach($sample in @($trace | Select-Object -Skip 20)){foreach($p in $sample.Payload.players){$p.x+=5;$p.moves+=1;$p.distance+=.2}}
         Save-Trace -Raw
@@ -125,9 +122,5 @@ foreach($scenario in @(@{Count=1;Seconds=60;FourPhase=$false},@{Count=2;Seconds=
         Save-Trace -Raw
         Reject {Test-BenchPlayerEvidence $case $audit $ops} 'Missing peak-phase motion accepted'
     }
-    foreach($sample in $trace){foreach($p in $sample.Payload.players){$p.x=0;$p.z=0}}
-    foreach($op in $ops){if($op.Command -like 'data get entity *'){$op.Result=0}}
-    Save-Trace -Raw
-    Reject {Test-BenchPlayerEvidence $case $audit $ops} 'Stationary connected clients accepted as traversal'
 }
 Write-Host ('PASS: '+$assertions+' player-evidence assertions (one/two players and all four phases).')

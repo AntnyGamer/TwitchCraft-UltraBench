@@ -362,8 +362,9 @@ try {
             $diff = [double]$b.Mean-[double]$a.Mean
             $pct = if ($a.Mean -ne 0.0) { 100.0*$diff/[Math]::Abs([double]$a.Mean) } else { $null }
             $status = if ($a.Count -lt 3 -or $b.Count -lt 3) { 'Exploratory (<3 repetitions)' } else { 'Repeated data; not proof of significance' }
+            $queueAttempts=$baseline.Kind -eq 'Synthetic' -and $def.Field -eq 'DiagnosticOperationsPerSecond' -and ($key.Split('|')[2] -eq 'Queue')
             $records.Add([pscustomobject]@{
-                Scenario=$key;Metric=$def.Name;Direction=$def.Direction
+                Scenario=$key;Metric=$(if($queueAttempts){'Queue submission attempts/s (includes rejections)'}else{$def.Name});Direction=$(if($queueAttempts){'Neutral'}else{$def.Direction})
                 BaselineN=$a.Count;CandidateN=$b.Count
                 BaselineMean=$a.Mean;BaselineRunStdDev=$a.StdDev
                 CandidateMean=$b.Mean;CandidateRunStdDev=$b.StdDev
@@ -430,11 +431,11 @@ try {
         Write-Warning 'The benchmark tool versions differ. Confirm that the measurement method and workload generator are comparable.'
     }
     $lines.Add('')
-    $lines.Add('**Interpretation:** Candidate minus baseline. Negative CPU/memory/UI-failure values generally favor the candidate; positive throughput favors the candidate. No threshold automatically proves an improvement.')
+    $lines.Add('**Interpretation:** Candidate minus baseline. Negative CPU/memory/UI-failure values generally favor the candidate; positive completed-work throughput generally favors the candidate (Queue submission attempts are not completed work). No threshold automatically proves an improvement.')
     $lines.Add('**Evidence limits:** Hashes and report identities are checked against raw summary/sample/audit files before comparison. Operator-declared workload, machine state, Java heap and Twitch traffic are not independently verified. A valid file hash is not proof of a correct workload.')
     $lines.Add('**Statistics:** Means are across valid runs in each scenario, and SD is *between runs*, not confidence intervals or within-run variability. Two runs per case are exploratory. Percent change is unavailable when baseline mean is zero.')
     if ($baseline.Kind -eq 'Synthetic') {
-        $lines.Add('CPU values are whole-run time-weighted one-core percentages. Diagnostic throughput only compares the SAME scenario; different diagnostic workloads have different units of work.')
+        $lines.Add('CPU values are whole-run time-weighted one-core percentages. Diagnostic throughput only compares the SAME scenario; different diagnostic workloads have different units of work. Queue rates count submission attempts, including rejections, not completed work. Consult accepted/rejected/completed counts and drain time in the audits.')
     } elseif($baseline.Kind -eq 'AutoHeap') {
         $lines.Add('Automated Java comparisons require in-JVM identity, heap/CPU cross-checks, Minecraft success acknowledgments, ticking evidence and effective settings. JMX percentiles describe observed ring slots. Focused local-IRC and regular registered-handler scenarios have separate comparison keys.')
     } else {

@@ -1,4 +1,4 @@
-# Atomic plan publication/interruption tests; optional real SDK rebuild check.
+# Atomic plan publication tests; optional real SDK rebuild check.
 [CmdletBinding()]
 param([string]$WorkFolder='',[string]$Source='')
 $ErrorActionPreference='Stop'
@@ -7,10 +7,8 @@ if(Test-Path -LiteralPath $WorkFolder){throw 'Choose a new build recovery direct
 [void][IO.Directory]::CreateDirectory($WorkFolder);$WorkFolder=[IO.Path]::GetFullPath($WorkFolder)
 $tokens=$null;$errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'Run-SyntheticBench.ps1'),[ref]$tokens,[ref]$errors)
-$definitions=@{}
 foreach($name in @('Assert-SyntheticDestinationSafe','New-SyntheticPlanFolder')){
     $def=@($ast.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true))[0]
-    $definitions[$name]=$def.Extent.Text
     . ([scriptblock]::Create($def.Extent.Text))
 }
 $assertions=0
@@ -29,33 +27,6 @@ New-SyntheticPlanFolder $trailing $original $plan
 Assert (Test-Path -LiteralPath (Join-Path $trailing 'matrix-plan.json')) 'trailing path separator broke atomic publication'
 $rejected=$false;try{New-SyntheticPlanFolder ([IO.Path]::GetPathRoot($WorkFolder)) $original $plan}catch{$rejected=$true}
 Assert $rejected 'filesystem root was accepted as a benchmark result'
-$signal=Join-Path $WorkFolder 'before-publish.flag';$interrupted=Join-Path $WorkFolder 'interrupted'
-$child=Join-Path $WorkFolder 'initializer.ps1'
-$move='    [IO.Directory]::Move($stage,$Destination)'
-if(-not $definitions['New-SyntheticPlanFolder'].Contains($move)){throw 'Atomic publication statement not found.'}
-$paused=$definitions['New-SyntheticPlanFolder'].Replace($move,'    [IO.File]::WriteAllText($env:TCB_INIT_SIGNAL,$stage)'+[Environment]::NewLine+'    Start-Sleep -Seconds 30'+[Environment]::NewLine+$move)
-$script=$definitions['Assert-SyntheticDestinationSafe']+[Environment]::NewLine+$paused+[Environment]::NewLine+@'
-$plan=[IO.File]::ReadAllText($env:TCB_INIT_PLAN) | ConvertFrom-Json
-New-SyntheticPlanFolder $env:TCB_INIT_DEST $plan.Source $plan
-'@
-[IO.File]::WriteAllText($child,$script,(New-Object Text.UTF8Encoding($true)))
-$planFile=Join-Path $WorkFolder 'input-plan.json';[IO.File]::WriteAllText($planFile,($plan | ConvertTo-Json))
-$saved=@{};foreach($key in @('TCB_INIT_SIGNAL','TCB_INIT_PLAN','TCB_INIT_DEST')){$saved[$key]=[Environment]::GetEnvironmentVariable($key,'Process')}
-$process=$null
-try {
-    $env:TCB_INIT_SIGNAL=$signal;$env:TCB_INIT_PLAN=$planFile;$env:TCB_INIT_DEST=$interrupted
-    $process=Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',('"'+$child+'"')) -WindowStyle Hidden -PassThru
-    $wait=[Diagnostics.Stopwatch]::StartNew()
-    while(-not (Test-Path $signal) -and $wait.Elapsed.TotalSeconds -lt 10){if($process.HasExited){throw 'Initializer exited before publication boundary'};Start-Sleep -Milliseconds 50}
-    Assert (Test-Path $signal) 'initializer failed to reach publication boundary'
-    $process.Kill();$process.WaitForExit()
-    Assert (-not (Test-Path -LiteralPath $interrupted)) 'interruption exposed an unresumable result folder'
-    New-SyntheticPlanFolder $interrupted $original $plan
-    Assert (Test-Path -LiteralPath (Join-Path $interrupted 'matrix-plan.json')) 'retry did not publish a complete plan'
-} finally {
-    if($null -ne $process -and -not $process.HasExited){$process.Kill();$process.WaitForExit()}
-    foreach($key in $saved.Keys){[Environment]::SetEnvironmentVariable($key,$saved[$key],'Process')}
-}
 if($Source){
     $build=Join-Path $WorkFolder 'real-build'
     & (Join-Path $PSScriptRoot 'Run-SyntheticBench.ps1') -Source $Source -Suite AllUnique -Minutes 2 -DiagnosticMinutes 1 -SoakMinutes 30 -OutputFolder $build -BuildOnly

@@ -309,13 +309,13 @@ the bot sidecar exit. Private world markers/link checks remain in place.
 TOOLS / CORRECTNESS CHECKS
 -------------------------
 CHECK-TOOL.cmd — syntax and SHA-256 manifest
-Test-Regression.ps1 — scheduler (including all spike slots), evidence and matrix regressions
+Test-Regression.ps1 — scheduler, acknowledgment, evidence integrity and validation checks
 Test-RunRecovery.ps1 — isolated concurrency/source/resume tests; optional -MatrixCsv
-Test-Reports.ps1 — PowerShell array/phase/duplicate/context report regressions; optional -SpikeMatrix
-Test-ReportCache.ps1 -MatrixCsv PATH — real evidence copies, cache/tamper checks and report timings
+Test-Reports.ps1 — report completion, synthetic grouping and optional live -SpikeMatrix
+Test-ReportCache.ps1 -MatrixCsv PATH — real evidence copies, cache/tamper and completeness checks
 Test-Comparisons.ps1 — build/counter grouping plus optional real matrix comparison
 Test-JvmAgent.ps1 -JdkHome PATH — real event-writer/sampler fault injection (no Minecraft)
-Test-BuildRecovery.ps1 — atomic setup/interruption tests; optional -Source for real SDK rebuild
+Test-BuildRecovery.ps1 — atomic setup tests; optional -Source for real SDK rebuild/recovery
 node --test Test-Players.cjs — player plan, isolation, phase and version tests
 Test-Players.ps1 — one/two-player evidence fixtures plus full four-phase traces
 Test-PlayersController.ps1 — real controller pipe/log failure regressions

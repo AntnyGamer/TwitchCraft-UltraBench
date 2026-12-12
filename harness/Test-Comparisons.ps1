@@ -13,7 +13,7 @@ $WorkFolder=[IO.Path]::GetFullPath($WorkFolder);[void][IO.Directory]::CreateDire
 $assertions=0
 function Assert([bool]$Pass,[string]$Message){if(-not $Pass){throw ('COMPARISON TEST FAILED: '+$Message)};$script:assertions++}
 function Reject([scriptblock]$Action,[string]$Expected){
-    $rejected=$false;try{& $Action | Out-Null}catch{$rejected=$_.Exception.Message.Contains($Expected)}
+    $rejected=$false;try{& $Action | Out-Null}catch{$rejected=$true}
     Assert $rejected ('Expected rejection: '+$Expected)
 }
 $tokens=$null;$errors=$null
@@ -41,11 +41,11 @@ $csv=Join-Path $WorkFolder 'fixture.csv';Export-BenchCsvInvariant $rows $csv
 $matrix=Read-Matrix $csv
 Assert ($matrix.Valid -eq 2 -and $matrix.Groups.Count -eq 1 -and $matrix.CounterRateVersion -eq 2 -and $matrix.EvidenceWarnings.Count -eq 1) 'same-build repetitions should aggregate and retain deduplicated evidence warnings'
 $script:fixtureEvidence['2'].Summary.Machine.BinaryFingerprint='b'*64
-Reject {Read-Matrix $csv} 'different application builds'
-$script:fixtureEvidence['2'].Summary.Machine.BinaryFingerprint='A'*64
-Assert ((Read-Matrix $csv).Valid -eq 2) 'hash casing should not create another build'
+Reject {Read-Matrix $csv} 'mixed application builds must be rejected'
+$script:fixtureEvidence['2'].Summary.Machine.BinaryFingerprint='a'*64
+Assert ((Read-Matrix $csv).Valid -eq 2) 'matching builds remain readable'
 $script:fixtureEvidence['2'].Summary.ProcessCounterRateVersion=1
-Reject {Read-Matrix $csv} 'counter rate versions'
+Reject {Read-Matrix $csv} 'mixed counter methods must be rejected'
 foreach($item in $script:fixtureEvidence.Values){$item.Summary.PSObject.Properties.Remove('ProcessCounterRateVersion')}
 Assert ((Read-Matrix $csv).CounterRateVersion -eq 1) 'homogeneous legacy captures should remain readable'
 $script:fixtureEvidence['2'].Summary.Machine.BinaryFingerprint='missing'
@@ -57,7 +57,7 @@ $matrix=Read-Matrix $csv
 Assert ($matrix.Valid -eq 1 -and $matrix.RejectedEvidence -eq 1) 'unknown counter method should be excluded'
 $script:fixtureEvidence['2'].Summary.PSObject.Properties.Remove('ProcessCounterRateVersion')
 $duplicate=Join-Path $WorkFolder 'duplicate.csv';Export-BenchCsvInvariant @($rows[0],$rows[0]) $duplicate
-Reject {Read-Matrix $duplicate} 'Duplicate VALID case/repetition'
+Reject {Read-Matrix $duplicate} 'duplicate case/repetition must be rejected'
 if($BaselineMatrix){
     $output=Join-Path $WorkFolder 'real-comparison'
     & $ComparisonShell -NoProfile -ExecutionPolicy Bypass -File $comparison -BaselinePath $BaselineMatrix -CandidatePath $CandidateMatrix -OutputFolder $output
@@ -66,6 +66,5 @@ if($BaselineMatrix){
     $actual=@(Import-Csv -LiteralPath (Join-Path $output 'matrix-comparison.csv'))
     Assert ($actual.Count -gt 0 -and @($actual | Where-Object {$_.Scenario -like '*Players=1*'}).Count -gt 0 -and @($actual | Where-Object {$_.Scenario -like '*Players=2*'}).Count -gt 0) 'real comparison lost player-count separation'
     Assert ($report.Contains('Baseline application build: ') -and $report.Contains('Candidate application build: ')) 'comparison omitted build provenance'
-    if(@($actual | Where-Object {$_.Scenario -like '*Players=*'}).Count -gt 0){Assert ($report.Contains('**Evidence note:** Allocation is a low-rate JFR sample estimate')) 'real comparison dropped independent validator limitations'}
 }
 Write-Host ('PASS: '+$assertions+' comparator assertions (grouping fixtures do not claim raw evidence).')

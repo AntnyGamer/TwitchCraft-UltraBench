@@ -51,7 +51,7 @@ public partial class TwitchCraft
 
     // Microbenchmarks call real TwitchCraft APIs. Queue work is a stub, not Minecraft execution.
     // Elapsed time includes scheduling/SQLite overhead; short-run results should be repeated.
-    private async Task<BenchDiagnosticResult> RunBenchDiagnosticAsync(string test, int seconds, Stopwatch watch)
+    private async Task<BenchDiagnosticResult> RunBenchDiagnosticAsync(string test, int seconds, Stopwatch watch, Action stopMeasurement)
     {
         var result = new BenchDiagnosticResult();
         const int MaxSampledBatches = 8192;
@@ -80,7 +80,7 @@ public partial class TwitchCraft
                 // These are real WPF CompositionTarget callback intervals,
                 // NOT GPU-presented frame durations or a measured game FPS.
                 // Preserve the entire interval, even above 8192 callbacks on fast displays.
-                var frames = new List<double>(8192);
+                var frames = batchTimes;
                 long previous = 0;
                 EventHandler callback = (_, _) =>
                 {
@@ -104,11 +104,10 @@ public partial class TwitchCraft
                     }).ConfigureAwait(false);
                 }
                 finally { await Dispatcher.InvokeAsync(() => CompositionTarget.Rendering -= callback); }
-                watch.Stop();
+                stopMeasurement();
                 operations = frames.Count;
                 timedBatches = frames.Count;
                 countedTicks = (long)(frames.Sum() * Stopwatch.Frequency / 1_000_000.0);
-                batchTimes.AddRange(frames);
                 result.WpfRenderingCallbacks = frames.Count;
                 if (frames.Count < 30) failures++;
             }
@@ -209,7 +208,7 @@ public partial class TwitchCraft
                 }
             }).ConfigureAwait(false);
             // Drain is explicitly OUTSIDE the timed workload, to preserve requested timing.
-            watch.Stop();
+            stopMeasurement();
             if (test is "Tokens" or "LargeTokens")
             {
                 // A zero-balance lookup cannot establish persistence: missing rows

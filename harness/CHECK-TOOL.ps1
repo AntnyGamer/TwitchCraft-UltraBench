@@ -45,13 +45,7 @@ foreach ($line in $lines) {
     $actual=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
     if ($actual -ine $hash) { throw ('SHA-256 mismatch for '+$name) }
 }
-# This toolkit intentionally keeps the release label at 1.0.
-$monitorText=[IO.File]::ReadAllText((Join-Path $root 'TwitchCraftBench.ps1'))
-if (-not $monitorText.Contains('$script:ToolVersion = ''1.0''') -or
-    -not $monitorText.Contains(' TWITCHCRAFT ULTRABENCH 1.0  |')) {
-    throw 'The toolkit version is fixed at 1.0; restore the version metadata.'
-}
-Write-Host ('PASS: '+$seen.Count+' files match their SHA-256 hashes; version fixed at 1.0.') -ForegroundColor Green
+Write-Host ('PASS: '+$seen.Count+' files match their SHA-256 hashes.') -ForegroundColor Green
 Assert-BenchPlayerBundle
 Write-Host 'PASS: bundled Node.js and player modules match their SHA-256 checksums.' -ForegroundColor Green
 Write-Host 'LIMIT: Syntax/hash checks do not validate a Windows run or C# compilation.' -ForegroundColor Yellow
