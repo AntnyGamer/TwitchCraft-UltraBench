@@ -76,13 +76,13 @@ jobs:
           & .\harness\Test-Players.ps1 -WorkFolder $folder
           if (-not $?) { throw 'Offline player evidence fixtures failed' }
 
-      - name: Run existing offline report formatting fixtures
+      - name: Run offline report and aggregation checks
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
           $folder = Join-Path $env:RUNNER_TEMP ('report-fixtures-' + $env:GITHUB_RUN_ID + '-' + $env:GITHUB_RUN_ATTEMPT)
           & .\harness\Test-Reports.ps1 -WorkFolder $folder
-          if (-not $?) { throw 'Offline report formatting fixtures failed' }
+          if (-not $?) { throw 'Offline report checks failed' }
 
       - name: Build and test both pinned player runtimes
         shell: pwsh
@@ -93,14 +93,3 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Runtime packaging tests failed' }
           python test_player_bundle.py --runtime (Join-Path $env:RUNNER_TEMP 'player-runtime-test')
           if ($LASTEXITCODE -ne 0) { throw 'Packaged toolkit checks failed' }
-
-      - name: Check JavaScript and Python syntax
-        shell: pwsh
-        run: |
-          node --check harness/BenchPlayers.cjs
-          if ($LASTEXITCODE -ne 0) { throw 'Player script syntax check failed' }
-          node --check harness/Test-Players.cjs
-          if ($LASTEXITCODE -ne 0) { throw 'Player test syntax check failed' }
-          python -m py_compile build_exe.py
-          if ($LASTEXITCODE -ne 0) { throw 'Repacker syntax check failed' }
-

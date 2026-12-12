@@ -311,7 +311,7 @@ TOOLS / CORRECTNESS CHECKS
 CHECK-TOOL.cmd — syntax and SHA-256 manifest
 Test-Regression.ps1 — scheduler, acknowledgment, evidence integrity and validation checks
 Test-RunRecovery.ps1 — isolated concurrency/source/resume tests; optional -MatrixCsv
-Test-Reports.ps1 — PowerShell array/phase/duplicate/context report regressions; optional -SpikeMatrix
+Test-Reports.ps1 — report completion, synthetic grouping and optional live -SpikeMatrix
 Test-ReportCache.ps1 -MatrixCsv PATH — real evidence copies, cache/tamper and completeness checks
 Test-Comparisons.ps1 — build/counter grouping plus optional real matrix comparison
 Test-JvmAgent.ps1 -JdkHome PATH — real event-writer/sampler fault injection (no Minecraft)
