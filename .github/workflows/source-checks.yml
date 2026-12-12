@@ -91,6 +91,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Pinned player runtime tests failed' }
           python -m unittest test_build_exe
           if ($LASTEXITCODE -ne 0) { throw 'Runtime packaging tests failed' }
+          python test_player_bundle.py --runtime (Join-Path $env:RUNNER_TEMP 'player-runtime-test')
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged toolkit checks failed' }
 
       - name: Check JavaScript and Python syntax
         shell: pwsh

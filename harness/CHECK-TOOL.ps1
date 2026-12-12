@@ -12,7 +12,7 @@ $required = @(
     'BenchEvidence.cs.txt','BenchLocalPath.cs.txt','BenchValidation.ps1','BenchJvmAgent.java','BenchJvmAgent.jar',
     'Build-JvmAgent.ps1','Report-Performance.ps1','Test-Regression.ps1','Test-JvmAgent.ps1','Test-ProcessCounters.ps1','Test-FailureRecovery.ps1',
     'INSTRUMENTATION.md','BenchPlayers.cs.txt','BenchPlayers.cjs','BenchPlayerValidation.ps1','Setup-Players.ps1',
-    'package.json','package-lock.json','Test-Players.cjs','Test-Players.ps1','Test-PlayersLive.ps1','Test-PlayersController.ps1','Test-RunRecovery.ps1','Test-Reports.ps1','Test-ReportCache.ps1','Test-Comparisons.ps1','Test-BuildRecovery.ps1','PLAYER-SIMULATION-TEST-RESULTS.txt',
+    'package.json','package-lock.json','package-26.4.json','package-26.4-lock.json','Test-Players.cjs','Test-Players.ps1','Test-PlayersLive.ps1','Test-PlayersController.ps1','Test-RunRecovery.ps1','Test-Reports.ps1','Test-ReportCache.ps1','Test-Comparisons.ps1','Test-BuildRecovery.ps1','PLAYER-SIMULATION-TEST-RESULTS.txt',
     'PLAYER-RUNTIME.sha256','PLAYER-RUNTIME-SOURCES.json','START-PREFLIGHT.cmd'
 )
 foreach ($name in @($required | Where-Object { $_ -match '\.ps1$' })) {
