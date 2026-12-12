@@ -1042,10 +1042,10 @@ function Test-SavedSyntheticCase($Row, [string]$MatrixFolder) {
             ($Row.Workload -in @('Protocol','Tokens','LargeTokens','Dispatcher','Queue','Rendering') -and
                 ($a.DiagnosticOperations -le 0 -or $a.DiagnosticFailures -ne 0 -or
                  $a.DiagnosticTimedBatchCount -le 0 -or $a.DiagnosticSampledBatchCount -le 0 -or
-                 $a.DiagnosticSampledBatchCount -gt 8192 -or
+                 ($Row.Workload -ne 'Rendering' -and $a.DiagnosticSampledBatchCount -gt 8192) -or
                  $a.DiagnosticSampledBatchCount -gt $a.DiagnosticTimedBatchCount)) -or
             ($Row.Workload -eq 'LargeTokens' -and $a.DiagnosticSeededViewerAccounts -ne 5000) -or
-            ($Row.Workload -eq 'Rendering' -and $a.DiagnosticWpfRenderingCallbacks -lt 30) -or
+            ($Row.Workload -eq 'Rendering' -and ($a.DiagnosticWpfRenderingCallbacks -lt 30 -or $a.DiagnosticWpfRenderingCallbacks -ne $a.DiagnosticOperations -or $a.DiagnosticSampledBatchCount -ne $a.DiagnosticTimedBatchCount -or $a.DiagnosticTimedBatchCount -ne $a.DiagnosticOperations)) -or
             ($Row.Workload -eq 'Queue' -and
                 ($a.QueueAccepted -le 0 -or $a.QueueRejected -le 0 -or
                  $a.QueueAccepted -ne $a.QueueCompleted -or

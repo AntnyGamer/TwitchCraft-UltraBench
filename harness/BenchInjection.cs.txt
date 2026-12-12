@@ -61,6 +61,15 @@ public partial class TwitchCraft
         int rosterSize = string.Equals(workload, "Roster", StringComparison.OrdinalIgnoreCase) ? 5000 : 500;
         var watch = Stopwatch.StartNew();
         string? error = null;
+        bool measurementStopped = false;
+        void StopMeasurement()
+        {
+            if (measurementStopped) return;
+            watch.Stop();
+            allocatedAfter = GC.GetTotalAllocatedBytes(precise: true);
+            for (int g = 0; g < 3; g++) gcAfter[g] = GC.CollectionCount(g);
+            measurementStopped = true;
+        }
         try
         {
             var settings = BenchSettings(profile);
@@ -94,7 +103,7 @@ public partial class TwitchCraft
             watch.Restart();
             if (workload is "Protocol" or "Tokens" or "Dispatcher" or "Queue" or "LargeTokens" or "Rendering")
             {
-                diagnostic = await RunBenchDiagnosticAsync(workload, seconds, watch);
+                diagnostic = await RunBenchDiagnosticAsync(workload, seconds, watch, StopMeasurement);
             }
             else if (workload is "Stress" or "Cycle" or "Burst" or "Roster")
             {
@@ -179,9 +188,7 @@ public partial class TwitchCraft
         catch (Exception ex) { error = ex.ToString(); }
         finally
         {
-            watch.Stop();
-            allocatedAfter = GC.GetTotalAllocatedBytes(precise: true);
-            for (int g = 0; g < 3; g++) gcAfter[g] = GC.CollectionCount(g);
+            StopMeasurement();
             // UI recovery is OUTSIDE the measured interval. Minimized modes may intentionally
             // defer updates; verify they flush when the window is restored.
             try

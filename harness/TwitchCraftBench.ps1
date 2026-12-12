@@ -423,6 +423,8 @@ function Monitor-App([int]$RootPid, [int]$RunMinutes, [double]$Interval, [bool]$
     }
     if ($rootStartTicks -eq 0) { [void]$script:Warnings.Add('Could not verify TwitchCraft process creation time; PID reuse detection is limited.') }
     $script:History = @{}
+    $script:HostCpuPrevious=$null
+    if ($JavaPid -gt 0) { $javaTracked[[int]$JavaPid]=[long]$javaTargetTicks }
     $clock=[Diagnostics.Stopwatch]::StartNew()
     $measureStartTimestamp=[Diagnostics.Stopwatch]::GetTimestamp()
     $measureEpochMs=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
@@ -437,13 +439,8 @@ function Monitor-App([int]$RootPid, [int]$RunMinutes, [double]$Interval, [bool]$
     $lastSampleTime=$null; $longSampleGaps=0; $maximumGap=0.0
     while ($clock.Elapsed.TotalSeconds -lt $lengthS) {
         $elapsed=$clock.Elapsed.TotalSeconds
-        if ($JavaPid -gt 0) {
-            # Explicit local Minecraft server may be independent of TwitchCraft.
-            # Preserve its original PID + birth time across the entire run.
-            $javaTracked=@{}
-            $javaTracked[[int]$JavaPid]=[long]$javaTargetTicks
-            $discoveryFailures=0
-        } elseif ($elapsed -ge $lastDiscovery + 5.0) {
+        # An explicitly selected JVM stays pinned to its original PID and birth time.
+        if ($JavaPid -le 0 -and $elapsed -ge $lastDiscovery + 5.0) {
             try { $snapshot = Get-JavaChildren $RootPid $rootStartTicks }
             catch { $snapshot=[pscustomobject]@{Success=$false;Java=@();Error=$_.Exception.Message} }
             if ($snapshot.Success) {
@@ -490,7 +487,7 @@ function Monitor-App([int]$RootPid, [int]$RunMinutes, [double]$Interval, [bool]$
         }
         $phase=$(if ($PhaseMode -eq 'Fixed') { 'Fixed workload' } else { Get-Phase $elapsed $lengthS })
         $allJavaRead = $java.Count -eq $javaTracked.Count -and $discoveryFailures -eq 0
-        if ($phase -ne $lastPhase) { $lastPhase=$phase; $events.Add((New-Event 'Phase' $phase $elapsed)); Write-Info "[$([Math]::Round($elapsed))s] Phase: $phase"; try { [Console]::Beep(1000,125) } catch {} }
+        if ($phase -ne $lastPhase) { $lastPhase=$phase; $events.Add((New-Event 'Phase' $phase $elapsed)); Write-Info "[$([Math]::Round($elapsed))s] Phase: $phase"; if($WorkloadSource -ne 'Synthetic'){try { [Console]::Beep(1000,125) } catch {}} }
         $ping=Get-Ping $app.MainWindow
         $sampleGap=$(if ($null -ne $lastSampleTime) { [Math]::Max(0.0, $elapsed-$lastSampleTime) } else { $null })
         if ($null -ne $sampleGap) {

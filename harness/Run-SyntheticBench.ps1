@@ -607,10 +607,10 @@ try {
                     ($load -notin @('Protocol','Tokens','LargeTokens','Dispatcher','Queue','Rendering') -or
                        ($audit.DiagnosticOperations -gt 0 -and $null -ne $audit.DiagnosticFailures -and $audit.DiagnosticFailures -eq 0 -and
                         $audit.DiagnosticTimedBatchCount -gt 0 -and $audit.DiagnosticSampledBatchCount -gt 0 -and
-                        $audit.DiagnosticSampledBatchCount -le 8192 -and
+                        ($load -eq 'Rendering' -or $audit.DiagnosticSampledBatchCount -le 8192) -and
                         $audit.DiagnosticSampledBatchCount -le $audit.DiagnosticTimedBatchCount -and
                         ($load -ne 'LargeTokens' -or $audit.DiagnosticSeededViewerAccounts -eq 5000) -and
-                        ($load -ne 'Rendering' -or $audit.DiagnosticWpfRenderingCallbacks -ge 30) -and
+                        ($load -ne 'Rendering' -or ($audit.DiagnosticWpfRenderingCallbacks -ge 30 -and $audit.DiagnosticWpfRenderingCallbacks -eq $audit.DiagnosticOperations -and $audit.DiagnosticSampledBatchCount -eq $audit.DiagnosticTimedBatchCount -and $audit.DiagnosticTimedBatchCount -eq $audit.DiagnosticOperations)) -and
                         ($load -ne 'Queue' -or ($audit.QueueAccepted -gt 0 -and $audit.QueueRejected -gt 0 -and $audit.QueueAccepted -eq $audit.QueueCompleted -and $null -ne $audit.QueueDrainMilliseconds)))) -and
                     ($load -ne 'Cycle' -or $audit.CompletedWindowTransitions -ge ([Math]::Floor($caseMinutes*60/10.0)-1)) -and
                     $audit.StatisticsExceptions -eq 0 -and
