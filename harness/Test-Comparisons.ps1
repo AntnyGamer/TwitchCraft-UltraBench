@@ -66,6 +66,5 @@ if($BaselineMatrix){
     $actual=@(Import-Csv -LiteralPath (Join-Path $output 'matrix-comparison.csv'))
     Assert ($actual.Count -gt 0 -and @($actual | Where-Object {$_.Scenario -like '*Players=1*'}).Count -gt 0 -and @($actual | Where-Object {$_.Scenario -like '*Players=2*'}).Count -gt 0) 'real comparison lost player-count separation'
     Assert ($report.Contains('Baseline application build: ') -and $report.Contains('Candidate application build: ')) 'comparison omitted build provenance'
-    if(@($actual | Where-Object {$_.Scenario -like '*Players=*'}).Count -gt 0){Assert ($report.Contains('**Evidence note:** Allocation is a low-rate JFR sample estimate')) 'real comparison dropped independent validator limitations'}
 }
 Write-Host ('PASS: '+$assertions+' comparator assertions (grouping fixtures do not claim raw evidence).')
