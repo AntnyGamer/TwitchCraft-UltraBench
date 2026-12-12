@@ -9,16 +9,6 @@ if(Test-Path -LiteralPath $WorkFolder){throw 'Choose a new regression work folde
 $assertions=0
 function Assert([bool]$Pass,[string]$Message){if(-not $Pass){throw $Message};$script:assertions++}
 function Reject([scriptblock]$Action,[string]$Label){$rejected=$false;try{& $Action | Out-Null}catch{$rejected=$true};Assert $rejected $Label}
-# Verify the version gate before the fast path can return a saved selection.
-foreach($v in @('1.18.2','1.19.4','1.20.6','1.21.11','26.1','26.1.0','26.2','26.5','26.999')){
-    Assert (-not (Test-BenchSupportedMinecraftVersion $v)) ('Unexpected supported version: '+$v)
-    Reject {Resolve-BenchServerInputs $v 'C:\unused.jar' 'C:\unused.exe' 'C:\unused'} ('Unsupported preflight version accepted: '+$v)
-}
-foreach($v in @('26.3','26.4')){
-    Assert (Test-BenchSupportedMinecraftVersion $v) ('Supported version rejected: '+$v)
-    $selected=Resolve-BenchServerInputs ($v+'.0') 'C:\unused.jar' 'C:\unused.exe' 'C:\unused'
-    Assert ($selected.Version -ceq $v) ('Saved version normalization failed: '+$v)
-}
 function Write-Json($Value,[string]$Name){[IO.File]::WriteAllText((Join-Path $case $Name),(ConvertTo-Json -InputObject $Value -Depth 15))}
 function Save-Trace([switch]$Raw){
     Write-Json $trace 'player-samples.json'

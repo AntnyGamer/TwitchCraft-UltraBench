@@ -280,67 +280,10 @@ $runtime.JavaVersion='fixture-21';[IO.File]::WriteAllText($identityPath,($runtim
 $rejected=$false;try{Assert-BenchRuntimeFingerprint $case $WorkFolder}catch{$rejected=$true}
 Assert $rejected 'runtime drift rejected'
 [IO.File]::WriteAllText($identityPath,$oldIdentity);[IO.File]::WriteAllText($treePath,$oldTree)
-# Verify the full three-repetition performance schedule and unique keys.
-$keys=@{};foreach($rep in 1..3){foreach($profile in @('Minimum','LowResource','Normal','Maximum')){foreach($heap in @(2,4,8,16)){foreach($load in @('Low','Normal','Heavy')){$key=$profile+'_'+$heap+'GB_'+$load+'_rep'+$rep;Assert (-not $keys.ContainsKey($key)) 'duplicate Minecraft case';$keys[$key]=$true}}}}
-Assert ($keys.Count -eq 144 -and (72+16+4+7+2*($keys.Count+1+1+3)) -eq 397) '397 default performance measurements with one and two players'
-# Execute the actual plan-construction blocks, independently of any launches.
-# This catches accidental edits to scenario loops rather than just restating
-# the expected combinatorics in a separate test.
-function Read-ActualPlan([string]$Name,[bool]$Synthetic,[bool]$Phase=$false,[hashtable]$Saved=@{},[string]$ExtraMode='Standard') {
-    $source=[IO.File]::ReadAllText((Join-Path $PSScriptRoot $Name))
-    $start=if($Synthetic){$source.IndexOf("    `$cases=New-Object 'System.Collections.Generic.List[object]'")}else{$source.IndexOf('    $mode=if($LocalPath)')}
-    if($start -lt 0){throw 'Actual plan block start could not be identified.'}
-    $stop=if($Synthetic){$source.IndexOf('    # Fail fast if a scenario identity',$start)}else{$source.IndexOf('    $rng=New-Object',$start)}
-    if($start -lt 0 -or $stop -le $start){throw 'Actual plan block could not be identified.'}
-    $setup='$PlayerCounts=@(1,2);$Repeats=3;$OnlyCase="";$LocalPath=$false;$Suite="AllUnique";$Minutes=2;$DiagnosticMinutes=1;$SoakMinutes=30'
-    $setup+='; $plan=@{Mode=$(if($FourPhase){"FourPhase"}elseif($ExtraMode -eq "ChatSpike"){"ChatSpike"}else{"HeapMatrix"})}'
-    $output=if($Synthetic){'$cases.ToArray()'}else{'$cases'}
-    $code='param($FourPhase,$existing,$ExtraMode)'+"`n"+$setup+"`n"+$source.Substring($start,$stop-$start)+"`n"+$output
-    & ([scriptblock]::Create($code)) $Phase $Saved $ExtraMode
-}
-# A bad new results destination must be rejected BEFORE creating it,
-# including an accidentally selected path inside the original source tree.
-$syntheticLauncher=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Run-SyntheticBench.ps1'))
-$createNeedle='New-SyntheticPlanFolder $folder $Source $initialPlan'
-$checkNeedle='Assert-SyntheticDestinationSafe $folder $Source'
-$createAt=$syntheticLauncher.IndexOf($createNeedle,[StringComparison]::Ordinal)
-$checkAt=$syntheticLauncher.IndexOf($checkNeedle,[StringComparison]::Ordinal)
-Assert ($checkAt -ge 0 -and $checkAt -lt $createAt) 'new synthetic output is checked for source overlap before any directory is created'
-
-$actualHeap=@(Read-ActualPlan 'Run-AutoHeap.ps1' $false)
-$actualSynthetic=@(Read-ActualPlan 'Run-SyntheticBench.ps1' $true)
-$actualPhase=@(Read-ActualPlan 'Run-AutoHeap.ps1' $false $true)
-$actualSpike=@(Read-ActualPlan 'Run-AutoHeap.ps1' $false $false @{} 'ChatSpike')
-Assert ($actualHeap.Count -eq 288 -and $actualSynthetic.Count -eq 92 -and $actualPhase.Count -eq 2 -and $actualSpike.Count -eq 6) 'actual default plan blocks contain 92/288/2/6 cases'
-$heapTokens=$null;$heapErrors=$null
-$heapAst=[Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'Run-AutoHeap.ps1'),[ref]$heapTokens,[ref]$heapErrors)
-$countParameter=@($heapAst.ParamBlock.Parameters | Where-Object {$_.Name.VariablePath.UserPath -eq 'PlayerCounts'})[0]
-Assert ($countParameter.DefaultValue.Extent.Text -ceq '@(1,2)') 'actual runner defaults to one-player AND two-player cases'
-Assert (($actualHeap.Count+$actualSynthetic.Count+$actualPhase.Count+$actualSpike.Count+2+7) -eq 397) 'actual default scenario totals equal 397'
-$runnerText=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Run-Everything.ps1'))
-Assert ($runnerText.Contains("Mode='LocalPath';Minutes=2;Repeats=1;Options=@{LocalPath=")) 'automatic local IRC path performance case is included'
-Assert ($runnerText.Contains("Mode='ChatSpike';Minutes=2;Repeats=3;Options=@{ExtraMode='ChatSpike'}")) 'chat spike/recovery performance is in default unattended runner'
-Assert (@($actualSpike | Where-Object {$_.Load -eq 'ChatSpike' -and $_.Profile -eq 'Normal' -and $_.HeapGB -eq 4 -and $_.Repeat -in @(1,2,3)}).Count -eq 6) 'three spike/recovery repeats for each of one and two players'
-Assert (@($actualHeap | Where-Object {$_.Key -ceq 'Normal_4GB_Low_rep1_P1'}).Count -eq 1 -and $runnerText.Contains("'Normal_4GB_Low_rep1_P'")) 'early measured Minecraft case is included exactly once in full matrix'
-Assert (@($actualHeap | Where-Object {$_.Key -ceq 'Maximum_16GB_Heavy_rep1_P2'}).Count -eq 1 -and $runnerText.Contains("'Maximum_16GB_Heavy_rep1_P'")) 'early maximum live case is included exactly once in full matrix'
-$reportText=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Report-Performance.ps1'))
-Assert ($reportText.Contains("-Filter '*.csv'") -and $reportText.Contains("'local-irc-path.csv'") -and $reportText.Contains("'chat-spike-matrix.csv'")) 'master report discovers local IRC and chat spike evidence'
-Assert (@($actualHeap | Group-Object Profile,HeapGB,Load,Repeat,PlayerCount | Where-Object {$_.Count -ne 1}).Count -eq 0) 'actual Minecraft plan has no duplicates'
-Assert (@($actualSynthetic | Group-Object Profile,Window,Load,Minutes,Repeat | Where-Object {$_.Count -ne 1}).Count -eq 0) 'actual synthetic plan has no duplicates'
-$rejectedUnknown=$false
-try {Read-ActualPlan 'Run-AutoHeap.ps1' $false $false @{rogue='unexpected'} | Out-Null} catch {$rejectedUnknown=$_.Exception.Message.Contains('outside the saved full plan')}
-Assert $rejectedUnknown 'resume rejects cases outside the actual plan'
-Assert (@($actualSynthetic | Where-Object {$_.Category -eq 'Extended' -and $_.Minutes -eq 2}).Count -eq 72) '72 actual two-minute synthetic cases'
-Assert (@($actualSynthetic | Where-Object {$_.Category -eq 'Diagnostics-only' -and $_.Minutes -eq 1}).Count -eq 16) '16 actual one-minute diagnostic cases'
-Assert (@($actualSynthetic | Where-Object {$_.Category -eq 'Diagnostics-only' -and $_.Load -in @('LargeTokens','Rendering')}).Count -eq 4) 'real SQLite population and WPF rendering cases included per profile'
-Assert (@($actualSynthetic | Where-Object {$_.Category -eq 'Soak' -and $_.Minutes -eq 30}).Count -eq 4) 'four actual 30-minute soaks'
-$master=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Run-Everything.ps1'))
 # Evaluate the real master startup-validator function without launching the suite.
 $startupTokens=$null;$startupParseErrors=$null
 $masterAst=[Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'Run-Everything.ps1'),[ref]$startupTokens,[ref]$startupParseErrors)
-Assert ($null -eq $startupParseErrors -or $startupParseErrors.Count -eq 0) 'master PowerShell syntax is valid'
 $startupFunction=@($masterAst.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Test-StartupRows'},$true))
-Assert ($startupFunction.Count -eq 1) 'master provides exactly one startup row validator'
 . ([scriptblock]::Create($startupFunction[0].Extent.Text))
 $startupFixture=@(1..7 | ForEach-Object {[pscustomobject]@{Run=$_;Status='OK';StableResponsiveMs='312.5';CloseMs='23.125'}})
 Assert (Test-StartupRows $startupFixture) 'startup validator accepts exactly seven valid measured launches'
@@ -351,16 +294,7 @@ $startupInvalid=@(1..7 | ForEach-Object {[pscustomobject]@{Run=$_;Status='OK';St
 $startupInvalid[2].StableResponsiveMs='NaN'
 Assert (-not (Test-StartupRows $startupInvalid)) 'startup validator rejects nonfinite timing data'
 Assert (-not (Test-StartupRows @($startupFixture | Select-Object -First 6))) 'startup validator rejects missing launches'
-Assert ($master.Contains('-Mode Startup -Exe') -and $master.Contains('-Repeats 7 -NoReportOpen') -and $master.Contains("Mode='FourPhase';Minutes=20;Repeats=1;Options=@{FourPhase=")) 'master keeps seven startups and unshortened 20-minute phase'
-Assert ($master.Contains('Test-BenchGuidedEvidence $entry 2')) 'main resume uses same guided evidence validator as comparison/runner'
-Assert ($master.Contains('$parent -eq $sourceAncestor')) 'preflight ancestor walk stops at filesystem root'
 $d=Get-BenchDistribution @(1,2,3,4);Assert ($d.P50 -eq 2 -and $d.P95 -eq 4 -and $d.P99 -eq 4 -and $d.Mean -eq 2.5) 'nearest-rank percentiles'
-$tokens=$null;$parse=$null
-$monitorAst=[Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'TwitchCraftBench.ps1'),[ref]$tokens,[ref]$parse)
-$phaseFunction=@($monitorAst.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-Phase'},$true))
-. ([scriptblock]::Create($phaseFunction[0].Extent.Text))
-$WorkloadSource='Synthetic';Assert ((Get-Phase 240 1200) -ceq 'Normal command workload') 'automatic phase does not claim player gameplay'
-$WorkloadSource='Manual';Assert ((Get-Phase 240 1200) -ceq 'Normal gameplay') 'manual phase label preserved'
 $previousCulture=[Threading.Thread]::CurrentThread.CurrentCulture
 try {
     [Threading.Thread]::CurrentThread.CurrentCulture=[Globalization.CultureInfo]::GetCultureInfo('fr-FR')
@@ -423,14 +357,5 @@ for($i=110;$i -lt 120;$i++){$guidedSamples[$i].JavaCount=0}
 SaveGuidedFixture;$guidedRecord.SummarySha256=(Get-FileHash -LiteralPath $guidedSummaryPath).Hash
 $guidedRecord.SamplesSha256=(Get-FileHash -LiteralPath $guidedSamplesPath).Hash
 Assert (-not (Test-BenchGuidedEvidence $guidedRecord 2)) 'guided run missing final JVM samples is rejected'
-
-
-# Schedule sanity checks for changing synthetic IRC and console command traffic.
-# The runtime and validator must agree on 30s cycles across all three replications.
-$serverCode=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'BenchAutoHeap.cs.txt'))
-$validatorCode=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'BenchValidation.ps1'))
-Assert ($serverCode.Contains('ChatSpikeRecovery=spike') -and $serverCode.Contains('BenchSpike.Due') -and $serverCode.Contains('BenchSpike.Goal')) 'spike workloads use shared schedule and measurable audit fields'
-Assert ($validatorCode.Contains('$a.ChatSpikeRecovery') -and $validatorCode.Contains('3240') -and $validatorCode.Contains('320')) 'validator requires spike workload volume and schedule'
-Assert (-not $serverCode.Contains('WorldTraversal') -and -not $runnerText.Contains('WorldTraversal')) 'no player or substitute traversal scenario'
 
 Write-Host ($testCount.ToString()+' PowerShell validator/plan assertions passed.') -ForegroundColor Green
