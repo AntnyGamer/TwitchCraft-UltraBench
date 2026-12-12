@@ -604,14 +604,7 @@ try {
                     $audit.StatisticsPersistenceVerified -eq $true -and
                     $audit.UiFlushVerified -eq $true -and
                     ($load -notin @('Stress','Cycle','Burst','Roster') -or $audit.MaximumProducerLagSeconds -le 0.75) -and
-                    ($load -notin @('Protocol','Tokens','LargeTokens','Dispatcher','Queue','Rendering') -or
-                       ($audit.DiagnosticOperations -gt 0 -and $null -ne $audit.DiagnosticFailures -and $audit.DiagnosticFailures -eq 0 -and
-                        $audit.DiagnosticTimedBatchCount -gt 0 -and $audit.DiagnosticSampledBatchCount -gt 0 -and
-                        ($load -eq 'Rendering' -or $audit.DiagnosticSampledBatchCount -le 8192) -and
-                        $audit.DiagnosticSampledBatchCount -le $audit.DiagnosticTimedBatchCount -and
-                        ($load -ne 'LargeTokens' -or $audit.DiagnosticSeededViewerAccounts -eq 5000) -and
-                        ($load -ne 'Rendering' -or ($audit.DiagnosticWpfRenderingCallbacks -ge 30 -and $audit.DiagnosticWpfRenderingCallbacks -eq $audit.DiagnosticOperations -and $audit.DiagnosticSampledBatchCount -eq $audit.DiagnosticTimedBatchCount -and $audit.DiagnosticTimedBatchCount -eq $audit.DiagnosticOperations)) -and
-                        ($load -ne 'Queue' -or ($audit.QueueAccepted -gt 0 -and $audit.QueueRejected -gt 0 -and $audit.QueueAccepted -eq $audit.QueueCompleted -and $null -ne $audit.QueueDrainMilliseconds)))) -and
+                    (Test-BenchDiagnosticAudit $audit) -and
                     ($load -ne 'Cycle' -or $audit.CompletedWindowTransitions -ge ([Math]::Floor($caseMinutes*60/10.0)-1)) -and
                     $audit.StatisticsExceptions -eq 0 -and
                     $audit.MissedMinecraftLogs -eq 0 -and
@@ -632,7 +625,7 @@ try {
             else { Write-Warning ('INVALID benchmark case: '+$name+'. Inspect '+$auditPath+' and synthetic-matrix.csv. Do NOT treat this run as a passing benchmark.') }
             if ($audit -and $load -in @('Queue','Tokens','Protocol','Dispatcher')) {
                 Write-Host ('  Diagnostics: '+$audit.DiagnosticOperations+' operations; '+
-                    $audit.DiagnosticFailures+' failures; '+([double]$audit.DiagnosticOperationsPerSecond).ToString('G17',[Globalization.CultureInfo]::InvariantCulture)+' ops/s')
+                    $audit.DiagnosticFailures+' failures; '+([double]$audit.DiagnosticOperationsPerSecond).ToString('G17',[Globalization.CultureInfo]::InvariantCulture)+' '+$(if($load -eq 'Queue'){'submission attempts/s (includes rejections)'}else{'ops/s'}))
             }
             Save-SyntheticCheckpoint $results $existingRows (Join-Path $folder 'synthetic-matrix.csv') (Join-Path $folder 'synthetic-matrix.json')
             $process.Dispose()

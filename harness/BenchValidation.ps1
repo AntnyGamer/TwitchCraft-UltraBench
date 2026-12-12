@@ -981,6 +981,37 @@ function Assert-BenchAgentPackage([string]$ToolRoot) {
     } finally {$jar.Dispose()}
 }
 
+# Diagnostic throughput is derived from actual elapsed time, not requested time.
+function Test-BenchDiagnosticAudit($Audit) {
+    try {
+        if($Audit.Workload -notin @('Protocol','Tokens','LargeTokens','Dispatcher','Queue','Rendering')){return $true}
+        $operations=Get-BenchFiniteNumber $Audit.DiagnosticOperations 'diagnostic operations'
+        $elapsed=Get-BenchFiniteNumber $Audit.ActualSeconds 'diagnostic duration'
+        $rate=Get-BenchFiniteNumber $Audit.DiagnosticOperationsPerSecond 'diagnostic throughput'
+        $batches=Get-BenchFiniteNumber $Audit.DiagnosticTimedBatchCount 'timed batches'
+        $sampled=Get-BenchFiniteNumber $Audit.DiagnosticSampledBatchCount 'sampled batches'
+        if($operations -le 0 -or $operations -ne [Math]::Floor($operations) -or $elapsed -le 0 -or $rate -le 0 -or
+            [Math]::Abs($rate-$operations/$elapsed) -gt [Math]::Max(0.000001,($operations/$elapsed)*1e-9) -or
+            $null -eq $Audit.DiagnosticFailures -or $Audit.DiagnosticFailures -ne 0 -or
+            $batches -le 0 -or $sampled -le 0 -or $sampled -gt $batches -or $batches -gt $operations -or
+            $batches -ne [Math]::Floor($batches) -or $sampled -ne [Math]::Floor($sampled)){return $false}
+        if($Audit.Workload -eq 'Rendering'){
+            return ($operations -ge 30 -and $Audit.DiagnosticWpfRenderingCallbacks -eq $operations -and $sampled -eq $batches -and $batches -eq $operations)
+        }
+        if($sampled -gt 8192){return $false}
+        if($Audit.Workload -eq 'LargeTokens'){return $Audit.DiagnosticSeededViewerAccounts -eq 5000}
+        if($Audit.Workload -eq 'Queue'){
+            $accepted=Get-BenchFiniteNumber $Audit.QueueAccepted 'accepted queue submissions'
+            $rejected=Get-BenchFiniteNumber $Audit.QueueRejected 'rejected queue submissions'
+            $completed=Get-BenchFiniteNumber $Audit.QueueCompleted 'completed queue items'
+            $drain=Get-BenchFiniteNumber $Audit.QueueDrainMilliseconds 'queue drain time'
+            return ($accepted -gt 0 -and $rejected -gt 0 -and $accepted -eq [Math]::Floor($accepted) -and
+                $rejected -eq [Math]::Floor($rejected) -and $accepted+$rejected -eq $operations -and $completed -eq $accepted -and $drain -ge 0)
+        }
+        return $true
+    } catch {return $false}
+}
+
 function Test-SavedSyntheticCase($Row, [string]$MatrixFolder) {
     # A saved ValidRun flag is NOT evidence that the underlying measurements
     # still exist and match this case. Treat damaged or missing evidence as
@@ -1039,17 +1070,7 @@ function Test-SavedSyntheticCase($Row, [string]$MatrixFolder) {
                  $a.StatisticsCalls -lt (5*$duration*0.985) -or
                  $a.ViewerRosterUpdates -lt ($duration-2) -or
                  $a.MaximumProducerLagSeconds -gt 0.75)) -or
-            ($Row.Workload -in @('Protocol','Tokens','LargeTokens','Dispatcher','Queue','Rendering') -and
-                ($a.DiagnosticOperations -le 0 -or $a.DiagnosticFailures -ne 0 -or
-                 $a.DiagnosticTimedBatchCount -le 0 -or $a.DiagnosticSampledBatchCount -le 0 -or
-                 ($Row.Workload -ne 'Rendering' -and $a.DiagnosticSampledBatchCount -gt 8192) -or
-                 $a.DiagnosticSampledBatchCount -gt $a.DiagnosticTimedBatchCount)) -or
-            ($Row.Workload -eq 'LargeTokens' -and $a.DiagnosticSeededViewerAccounts -ne 5000) -or
-            ($Row.Workload -eq 'Rendering' -and ($a.DiagnosticWpfRenderingCallbacks -lt 30 -or $a.DiagnosticWpfRenderingCallbacks -ne $a.DiagnosticOperations -or $a.DiagnosticSampledBatchCount -ne $a.DiagnosticTimedBatchCount -or $a.DiagnosticTimedBatchCount -ne $a.DiagnosticOperations)) -or
-            ($Row.Workload -eq 'Queue' -and
-                ($a.QueueAccepted -le 0 -or $a.QueueRejected -le 0 -or
-                 $a.QueueAccepted -ne $a.QueueCompleted -or
-                 $null -eq $a.QueueDrainMilliseconds)) -or
+            -not (Test-BenchDiagnosticAudit $a) -or
             ($Row.Workload -eq 'Cycle' -and
                 $a.CompletedWindowTransitions -lt ([Math]::Floor($duration/10.0)-1)) -or
             -not [string]::IsNullOrWhiteSpace([string]$a.Error)) { return $false }

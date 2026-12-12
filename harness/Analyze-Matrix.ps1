@@ -73,7 +73,7 @@ $lines.Add(('Raw cases: {0}; valid: {1}; invalid: {2}' -f $rows.Count,@($rows|Wh
 $lines.Add('CPU numbers are one-logical-core percentages, not whole-machine percentages.')
 $lines.Add('Runs with invalid workload or incomplete monitoring are excluded from all means.')
 $lines.Add('Repetitions below 3 cannot establish a statistically reliable small difference.')
-$lines.Add('Scenario workload differs among Protocol/Tokens/Dispatcher/Queue/Stress/Burst/Roster. DO NOT compare their operations/sec as the same unit.')
+$lines.Add('Scenario workload differs among Protocol/Tokens/Dispatcher/Queue/Stress/Burst/Roster. DO NOT compare their operations/sec as the same unit. Queue operations/s counts submission attempts, including expected rejections; it is not completed-work throughput.')
 $lines.Add('Grouped by duration as well as workload: 2-minute stress and 30-minute soak are NOT averaged together.')
 $lines.Add('Different application fingerprints are separate groups; missing build identity is never pooled across captures.')
 $lines.Add('Peak RAM is the mean of run-level peaks; individual absolute maxima are in the JSON statistics.')
