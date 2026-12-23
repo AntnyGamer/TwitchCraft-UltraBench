@@ -65,6 +65,52 @@ def prune_modules(modules):
             path.unlink()
 
 
+def install_protocol_779(modules, node):
+    """Build the 26.4.1 client schema on the integrity-locked Volmit 26.4 stack."""
+    wrapper = modules / "minecraft-data"
+    data = wrapper / "minecraft-data/data"
+    pc = data / "pc"
+    target = pc / "26.4.1"
+    target.mkdir()
+
+    def read(path):
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def write(path, value):
+        path.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+    # Mojang 26.4.1 ServerboundSetGameRulePacket.Entry uses holderRegistry
+    # (VarInt) instead of a resource key. Clientbound game_rule_values still
+    # uses the original GameRule. Custom payloads remain opaque byte buffers.
+    protocol = read(pc / "26.4/protocol.json")
+    entries = protocol["play"]["toServer"]["types"]["packet_set_game_rule"][1][0]
+    if entries != {"name": "entries", "type": ["array", {"countType": "varint", "type": "GameRule"}]}:
+        raise ValueError("Unexpected 26.4 game-rule codec. Review the 779 patch before rebuilding.")
+    entries["type"][1]["type"] = ["container", [
+        {"name": "id", "type": "varint"}, {"name": "value", "type": "string"},
+    ]]
+    write(target / "protocol.json", protocol)
+    version = {"version": 779, "minecraftVersion": "26.4.1", "majorVersion": "26.4", "releaseType": "release"}
+    write(target / "version.json", version)
+    paths = read(data / "dataPaths.json")
+    paths["pc"]["26.4.1"] = {**paths["pc"]["26.4"], "version": "pc/26.4.1", "protocol": "pc/26.4.1"}
+    write(data / "dataPaths.json", paths)
+    versions = pc / "common/versions.json"
+    write(versions, [*read(versions), "26.4.1"])
+    releases = pc / "common/protocolVersions.json"
+    write(releases, [dict(version, dataVersion=5141, usesNetty=True), *read(releases)])
+    subprocess.run([node, "bin/generate_data.js"], cwd=wrapper, check=True)
+
+    # Extend only the pinned clients' version lists, preserving explicit
+    # version selection and the existing 26.4 default.
+    for name in ("mineflayer/lib/version.js", "minecraft-protocol/src/version.js"):
+        path = modules / name
+        source = path.read_bytes()
+        if source.count(b"'26.4']") != 1:
+            raise ValueError(f"Unexpected version list in {name}. Review the 779 patch.")
+        path.write_bytes(source.replace(b"'26.4']", b"'26.4', '26.4.1']"))
+
+
 def prepare(harness, output):
     harness, output = Path(harness).resolve(), Path(output).resolve()
     output.mkdir(parents=True, exist_ok=False)
@@ -87,6 +133,7 @@ def prepare(harness, output):
     shutil.copyfile(harness / "package-26.4.json", modern / "package.json")
     shutil.copyfile(harness / "package-26.4-lock.json", modern / "package-lock.json")
     npm_ci(modern)
+    install_protocol_779(modern / "node_modules", node)
     prune_modules(modern / "node_modules")
 
     subprocess.run([node, "--test", "Test-Players.cjs"], cwd=output, check=True)

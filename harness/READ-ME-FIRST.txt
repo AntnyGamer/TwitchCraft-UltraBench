@@ -38,7 +38,7 @@ REVIEWED-16
 
 - The ZIP includes Node.js for Windows x64 and the complete, pinned player
   simulator. Separate pinned Mineflayer stacks support native Minecraft
-  26.3 (protocol 777) and 26.4 (protocol 778).
+  26.3 (protocol 777), 26.4 (protocol 778) and 26.4.1 (protocol 779).
   Preflight rejects unsupported protocols before a benchmark.
 - The repaired TwitchCraft checkout batches visible log updates at 50 ms
   intervals. The WPF probe still uses background priority and a two-second
@@ -204,8 +204,8 @@ Using another source revision measures that revision's dispatcher behavior.
 MINECRAFT VERSION COMPATIBILITY
 -------------------------------
 The bundled player runtime has separate pinned compatibility stacks for
-Minecraft 26.3 (protocol 777) and Minecraft 26.4 (protocol 778) only.
-All other Minecraft versions are unsupported. Both require JDK 25.
+Minecraft 26.3 (protocol 777) and the 26.4 family (778 for 26.4, 779 for
+26.4.1). All three releases require JDK 25. Other versions are unsupported.
 Source checkouts need the repository's
 prepare_player_runtime.py; a plain npm ci installs only the legacy baseline.
 Run the benchmark from the complete package with a matching server version/JAR.
@@ -223,7 +223,7 @@ The launcher resolves an Oracle Java launcher to its installed JDK.
 The benchmark uses the existing accepted EULA. For a short
 integration check of BOTH default counts, run:
 
-  .\Test-PlayersLive.ps1 -BenchmarkVersion '26.3' -BenchmarkServerJar 'C:\MC\server-26.3.jar'
+  .\Test-PlayersLive.ps1 -Source 'C:\src\TwitchCraft' -BenchmarkVersion '26.4.1' -BenchmarkServerJar 'C:\MC\server-26.4.1.jar'
 
 This builds an isolated instrumented app, then measures one minute with one
 player and one minute with two players. It does not run/complete the 397-case

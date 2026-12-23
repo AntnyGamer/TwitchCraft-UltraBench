@@ -21,16 +21,25 @@ function Test-BenchPlayerEvidence([string]$CaseDir,$Audit,$Operations) {
         $identity.Pid -le 0 -or $identity.StartUtcTicks -le 0 -or $summary.Count -ne $a.PlayerCount -or $summary.Nonce -cne $a.PlayerNonce -or
         $summary.Graceful -ne $true -or -not [string]::IsNullOrWhiteSpace([string]$summary.Error)) {throw 'Player plan/process/cleanup evidence does not agree.'}
     $events=@(Read-BenchJsonLines (Join-Path $CaseDir 'player-events.jsonl'))
-    foreach($event in $events){if($event.nonce -cne $a.PlayerNonce -or $event.pid -ne $identity.Pid -or $event.type -eq 'error'){throw 'Player process identity changed or a player disconnected/failed.'}}
-    foreach($type in @('ready','armed','started')){if(@($events | Where-Object {$_.type -ceq $type}).Count -ne 1){throw ('Missing/duplicate player lifecycle event: '+$type)}}
-    $ready=@($events | Where-Object {$_.type -ceq 'ready'})[0]
-    if($ready.count -ne $a.PlayerCount -or $ready.version -cne $plan.version){throw 'Player protocol version/count mismatch.'}
+    $sequence=@('ready','armed','started')
+    if($events.Count -lt 4){throw 'Incomplete player lifecycle.'}
+    for($i=0;$i -lt $events.Count;$i++){
+        $event=$events[$i]
+        $expectedType=if($i -lt 3){$sequence[$i]}else{'sample'}
+        if($event.nonce -cne $a.PlayerNonce -or $event.pid -ne $identity.Pid -or $event.type -cne $expectedType){throw 'Unexpected player event, order or identity.'}
+    }
+    $ready=$events[0]
+    $protocol=Get-BenchExpectedProtocol $plan.version
+    # Older 777/778 traces predate the protocol field. 779 always requires it.
+    $observedProtocol=Get-BenchConfigField $ready 'protocol'
+    if(-not $protocol -or $ready.count -ne $a.PlayerCount -or $ready.version -cne $plan.version -or
+        (($protocol -eq 779 -or $ready.PSObject.Properties['protocol']) -and $observedProtocol -ne $protocol)){throw 'Player protocol version/count mismatch.'}
     if($a.PlayerScenario -cne 'CreativeFlightSquare128-v1' -and $ready.viewDistance -ne 32){throw 'Player view request would cap the Maximum server profile.'}
     $requiresProtection=$a.PlayerScenario -cin @('CreativeFlightSquare128-v4','CreativeFlightSquare128-v5','CreativeFlightSquare128-v6')
     $reducedProbeRate=$a.PlayerScenario -ceq 'CreativeFlightSquare128-v6'
     $expectedY=if($a.PlayerScenario -cin @('CreativeFlightSquare128-v5','CreativeFlightSquare128-v6')){300}else{320}
     if($requiresProtection){
-        $armed=@($events | Where-Object {$_.type -ceq 'armed'})[0]
+        $armed=$events[1]
         if($armed.protectedCount -ne $a.PlayerCount){throw 'Not all players confirmed damage protection before the case.'}
         for($i=1;$i -le $a.PlayerCount;$i++){
             $name='TCB_Player'+$i.ToString('00')
@@ -55,10 +64,9 @@ function Test-BenchPlayerEvidence([string]$CaseDir,$Audit,$Operations) {
     }
     $traceData=Get-Content -LiteralPath (Join-Path $CaseDir 'player-samples.json') -Raw | ConvertFrom-Json
     $trace=@($traceData)
-    $rawSamples=@($events | Where-Object {$_.type -ceq 'sample'})
-    if($rawSamples.Count -ne $trace.Count){throw 'Player raw/received sample counts do not match.'}
+    if($events.Count-3 -ne $trace.Count){throw 'Player raw/received sample counts do not match.'}
     for($index=0;$index -lt $trace.Count;$index++){
-        $rawJson=ConvertTo-Json -InputObject $rawSamples[$index] -Depth 15 -Compress
+        $rawJson=ConvertTo-Json -InputObject $events[$index+3] -Depth 15 -Compress
         $receivedJson=ConvertTo-Json -InputObject $trace[$index].Payload -Depth 15 -Compress
         if($rawJson -cne $receivedJson){throw 'Player raw/received telemetry values do not match.'}
     }
@@ -207,7 +215,7 @@ function Test-BenchPlayerEvidence([string]$CaseDir,$Audit,$Operations) {
         }
     })
     return [pscustomobject]@{
-        Count=$a.PlayerCount;MinecraftVersion=$plan.version;ServerDistanceBlocks=$serverDistance
+        Count=$a.PlayerCount;MinecraftVersion=$plan.version;Protocol=$protocol;ServerDistanceBlocks=$serverDistance
         ServerMeanSpeedBlocksPerSecond=($serverDistance/($activeSeconds*$a.PlayerCount))
         ClientReportedDistanceBlocks=$clientDistance
         ServerToClientDistanceRatio=$(if($clientDistance -gt 0){$serverDistance/$clientDistance}else{$null})

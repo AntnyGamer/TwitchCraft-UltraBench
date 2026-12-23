@@ -133,8 +133,11 @@ function Read-BenchJarMetadata($Archive,[string]$Name) {
     $reader=[IO.StreamReader]::new($entry.Open())
     try {return $reader.ReadToEnd()} finally {$reader.Dispose()}
 }
+function Get-BenchExpectedProtocol([string]$Version) {
+    return @{'26.3'=777;'26.4'=778;'26.4.1'=779}[$Version]
+}
 function Test-BenchSupportedMinecraftVersion([string]$Version) {
-    return $Version -cin @('26.3','26.4')
+    return $null -ne (Get-BenchExpectedProtocol $Version)
 }
 function Get-BenchServerJarInfo([string]$Path) {
     $file=$null;$archive=$null
@@ -150,9 +153,10 @@ function Get-BenchServerJarInfo([string]$Path) {
         $metadata=Read-BenchJarMetadata $archive 'version.json' | ConvertFrom-Json
         if((Get-BenchConfigField $metadata 'id') -cne $version){return}
         $major=Get-BenchConfigField $metadata 'java_version'
-        if(-not $major -and (Test-BenchSupportedMinecraftVersion $version)){$major=25}
-        if((Test-BenchSupportedMinecraftVersion $version) -and [string]$major -ne '25'){return}
-        return [pscustomobject]@{Version=$version;JavaMajor=$major}
+        $protocol=Get-BenchConfigField $metadata 'protocol_version'
+        $expected=Get-BenchExpectedProtocol $version
+        if($expected -and ([string]$major -cne '25' -or [string]$protocol -cne [string]$expected)){return}
+        return [pscustomobject]@{Version=$version;JavaMajor=$major;Protocol=$protocol}
     } catch {}
     finally {
         if($null -ne $archive){$archive.Dispose()}
@@ -194,7 +198,7 @@ function Get-BenchServerSetupHelp([string]$Reason) {
 $Reason
 
 Set up Minecraft in the regular TwitchCraft app
-1. Install the Windows x64 JDK 25. UltraBench supports only Minecraft 26.3 and 26.4.
+1. Install the Windows x64 JDK 25. UltraBench supports only Minecraft 26.3, 26.4 and 26.4.1.
    Oracle Windows x64 Installer: https://www.oracle.com/java/technologies/downloads/
 2. Extract the TwitchCraft app release ZIP, keeping the files together, and open TwitchCraft.exe from the extracted folder.
 3. In Setup, choose your Minecraft version and enter your Twitch channel. Leave the bind IP at its default. Click Authorize Twitch and finish approval in your browser using the bot account.
@@ -208,13 +212,16 @@ Keep that server's JAR and its already accepted eula.txt together. UltraBench ch
 }
 function Resolve-BenchServerInputs([string]$Version,[string]$ServerJar,[string]$JavaExe,[string]$Directory,[switch]$VerifyRuntime) {
     $Version=$Version -replace '^(26\.[34])\.0$','$1'
-    if($Version -and -not (Test-BenchSupportedMinecraftVersion $Version)){throw "Minecraft $Version is not supported by UltraBench. Select Minecraft 26.3 or 26.4."}
+    if($Version -and -not (Test-BenchSupportedMinecraftVersion $Version)){throw "Minecraft $Version is not supported by UltraBench. Select Minecraft 26.3, 26.4 or 26.4.1."}
     if($ServerJar){$ServerJar=[IO.Path]::GetFullPath($ServerJar)}
     if($Directory){$Directory=[IO.Path]::GetFullPath($Directory)}
     if($JavaExe){$JavaExe=[IO.Path]::GetFullPath($JavaExe)}
-    # In-process stages receive the complete selection verified by the master.
-    # They still check EULA, isolation, hashes and the actual JVM independently.
+    # The master verified Java. Recheck JAR metadata even when all paths
+    # are supplied directly or the file changed after initial selection.
     if($Version -and $ServerJar -and $JavaExe -and $Directory -and -not $VerifyRuntime){
+        Add-Type -AssemblyName System.IO.Compression
+        $info=Get-BenchServerJarInfo $ServerJar
+        if(-not $info -or $info.Version -cne $Version){throw "The server JAR metadata does not match Minecraft $Version, its protocol and Java 25."}
         return [pscustomobject]@{Directory=$Directory;Version=$Version;Jar=$ServerJar;Java=$JavaExe}
     }
     $defaultDirectory=''
@@ -233,7 +240,7 @@ function Resolve-BenchServerInputs([string]$Version,[string]$ServerJar,[string]$
     $preferredVersion=$Version
     if(-not $preferredVersion -and -not $Directory){$preferredVersion=Get-BenchConfigField $server 'MinecraftVersion'}
     $preferredVersion=$preferredVersion -replace '^(26\.\d+)\.0$','$1'
-    if($preferredVersion -and -not (Test-BenchSupportedMinecraftVersion $preferredVersion)){throw "Minecraft $preferredVersion is not supported by UltraBench. Supply -BenchmarkVersion and -BenchmarkServerJar for Minecraft 26.3 or 26.4."}
+    if($preferredVersion -and -not (Test-BenchSupportedMinecraftVersion $preferredVersion)){throw "Minecraft $preferredVersion is not supported by UltraBench. Supply -BenchmarkVersion and -BenchmarkServerJar for Minecraft 26.3, 26.4 or 26.4.1."}
     $configuredJava=Get-BenchConfigField (Get-BenchConfigField $server 'Java') 'ExecutablePath'
     Add-Type -AssemblyName System.IO.Compression
     $folders=if($Directory){@($Directory)}
@@ -281,7 +288,7 @@ function Resolve-BenchServerInputs([string]$Version,[string]$ServerJar,[string]$
             return [pscustomobject]@{Directory=$folder;Version=$info.Version;Jar=$jar;Java=$java}
         }
     }
-    if($unsupportedVersionFound -and -not $jdkMissing -and -not $eulaMissing){throw 'No supported Minecraft server found. UltraBench supports only Minecraft 26.3 and 26.4.'}
+    if($unsupportedVersionFound -and -not $jdkMissing -and -not $eulaMissing){throw 'No supported Minecraft server found. UltraBench supports only Minecraft 26.3, 26.4 and 26.4.1.'}
     if($jdkMissing){throw ($jdkMissing+"`nhttps://www.oracle.com/java/technologies/downloads/")}
     $reason=if($eulaMissing){"Minecraft server JAR found. An accepted Minecraft EULA is needed at $eulaMissing."}
         elseif($ServerJar){"The selected JAR could not be read as a Minecraft $Version server: $ServerJar"}
@@ -399,6 +406,28 @@ function Get-BenchFiniteNumber($Value,[string]$Name) {
     $numericText=if($Value -is [IFormattable]){$Value.ToString($null,[Globalization.CultureInfo]::InvariantCulture)}else{[string]$Value}
     if(-not [double]::TryParse($numericText,[Globalization.NumberStyles]::Float,[Globalization.CultureInfo]::InvariantCulture,[ref]$number) -or [double]::IsNaN($number) -or [double]::IsInfinity($number)){throw ('Non-finite '+$Name)}
     return $number
+}
+function Get-BenchMeanTps($Beats) {
+    # Validated beats are ordered by acknowledgment. Weight each interval
+    # by its length so a short final interval cannot dominate the estimate.
+    if($Beats.Count -lt 2){return $null}
+    $spanMs=[double]$Beats[-1].AtMs-[double]$Beats[0].AtMs
+    if($spanMs -le 0){throw 'Nonpositive game-time observation span.'}
+    return 1000.0*([double]$Beats[-1].GameTick-[double]$Beats[0].GameTick)/$spanMs
+}
+function Assert-BenchHeartbeatEvidence($Beats,$Operations) {
+    $queries=@($Operations | Where-Object {$_.Kind -cin @('Heartbeat','Boundary')} | Sort-Object AckMs)
+    if($queries.Count -ne $Beats.Count -or @($queries | Where-Object Kind -ceq 'Boundary').Count -ne 1){
+        throw 'Missing or duplicate heartbeat or boundary evidence.'
+    }
+    for($i=0;$i -lt $queries.Count;$i++){
+        $query=$queries[$i]
+        if($query.Command -cne 'time query gametime' -or $query.TimeBasis -cne 'Measured' -or $query.Status -cne 'Executed' -or
+            (Get-BenchFiniteNumber $query.Result 'game-time result') -ne $Beats[$i].GameTick -or
+            (Get-BenchFiniteNumber $query.AckMs 'game-time acknowledgment') -ne $Beats[$i].AtMs){
+            throw 'Heartbeat disagrees with the recorded Minecraft game-time command.'
+        }
+    }
 }
 function Test-BenchDistributionEqual($Claim,$Values) {
     $actual=Get-BenchDistribution $Values
@@ -707,6 +736,7 @@ function Test-BenchHeapEvidence([string]$CaseDir,[string]$MonitorDir) {
             $a.ScheduledCommands -eq $expected -and $a.AttemptedCommands -eq $expected -and $a.WrittenCommands -eq $expected -and
             $a.MissedDeadlines -eq 0 -and $a.MissedChatDeadlines -eq 0)
         if(-not $delivered){$issues.Add('Workload scheduling/write/chat count, interval or deadline check failed.')}
+        Assert-BenchHeartbeatEvidence $beats $allOps
         $tickRates=New-Object 'System.Collections.Generic.List[double]';$tickGaps=0
         foreach($beat in $beats){
             $at=Get-BenchFiniteNumber $beat.AtMs 'heartbeat acknowledgment time'
@@ -720,6 +750,9 @@ function Test-BenchHeapEvidence([string]$CaseDir,[string]$MonitorDir) {
             if($dt -le 0 -or $dt -gt 2.5 -or $ticks -le 0 -or $beats[$i].Status -ne 'Executed') {$tickGaps++;continue}
             $tickRates.Add($ticks/$dt)
         }
+        $tps=Get-BenchDistribution $tickRates.ToArray()
+        $tps | Add-Member -NotePropertyName IntervalMean -NotePropertyValue $tps.Mean
+        $tps.Mean=Get-BenchMeanTps $beats
         $processed=($delivered -and $badProcessing -eq 0 -and $a.ExecutedCommands -eq $expected -and $a.ConsoleCommands -eq $expected -and
             $a.FailedCommands -eq 0 -and $a.TimedOutCommands -eq 0 -and $a.PendingCommands -eq 0 -and
             $a.PauseLines -eq 0 -and $a.ForcedChunkVerified -eq $true -and
@@ -902,9 +935,9 @@ function Test-BenchHeapEvidence([string]$CaseDir,[string]$MonitorDir) {
             JavaGCCollectionTimeMs=($jLast.GcCollectionMs-$jFirst.GcCollectionMs)
             JavaGCPauseMs=(Get-BenchDistribution ($pauses | ForEach-Object {$_.DurationMs}));JavaLongPausesOver200Ms=@($pauses | Where-Object {$_.DurationMs -gt 200}).Count
             AllocationEstimatedMiBPerSecond=$(if($allocated.Count -gt 0){$allocationBytes/1MB/$a.ActualSeconds}else{$null})
-            TPS=(Get-BenchDistribution $tickRates.ToArray());ObservedTickMs=(Get-BenchDistribution $tickTimes)
+            TPS=$tps;ObservedTickMs=(Get-BenchDistribution $tickTimes)
             ObservedTickOverruns50Ms=@($tickTimes | Where-Object {$_ -gt 50}).Count;LowTpsIntervals=@($tickRates | Where-Object {$_ -lt 18}).Count
-            TickMethod='Minecraft JMX long[] nanoseconds; changed ring slots, not an exhaustive trace. TPS from acknowledged game-time deltas.'
+            TickMethod='Minecraft JMX samples changed ring slots. Mean TPS divides total tick advance by elapsed time between the first and last acknowledgments. Percentiles describe individual intervals.'
         }
         $warnings.Add('Allocation is a low-rate JFR sample estimate, not exact allocated bytes. GC collection time and JFR stop-the-world pauses are separate.')
         if($a.SchemaVersion -eq 5) {

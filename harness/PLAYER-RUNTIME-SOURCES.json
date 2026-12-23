@@ -46,8 +46,9 @@
   ],
   "packagedData": "Both stacks retain Java Edition data and Bedrock common metadata; unused Bedrock per-version data is omitted.",
   "modernCompatibility": {
-    "version": "26.4",
-    "protocol": 778,
+    "protocols": {"26.4": 778, "26.4.1": 779},
+    "patch": "prepare_player_runtime.py install_protocol_779 builds a distinct 779 codec and data index on the locked 26.4 dependencies. The game-rule entry uses a registry ID. Version metadata and packet changes verified against Mojang's server JARs.",
+    "serverSha1": {"26.4": "61082a6d523bb729ae1e775a0c3c74bdee576c27", "26.4.1": "20079a472e74225dc17f924ae69eb7710b372f58"},
     "packageManifest": "package-26.4.json",
     "lockfile": "package-26.4-lock.json",
     "source": "https://github.com/PrismarineJS/mineflayer/pull/4263",

@@ -10,6 +10,38 @@ $assertions=0
 function Assert([bool]$Pass,[string]$Message){if(-not $Pass){throw $Message};$script:assertions++}
 function Reject([scriptblock]$Action,[string]$Label){$rejected=$false;try{& $Action | Out-Null}catch{$rejected=$true};Assert $rejected $Label}
 function Write-Json($Value,[string]$Name){[IO.File]::WriteAllText((Join-Path $case $Name),(ConvertTo-Json -InputObject $Value -Depth 15))}
+Add-Type -AssemblyName System.IO.Compression
+function New-TestServerJar([string]$Version,[int]$Protocol,[int]$Java=25){
+    $path=Join-Path $WorkFolder ("server-$Version-$Protocol-$Java.jar")
+    $stream=[IO.File]::Create($path)
+    try {
+        $zip=[IO.Compression.ZipArchive]::new($stream,[IO.Compression.ZipArchiveMode]::Create)
+        try {
+            $files=@{
+                'META-INF/MANIFEST.MF'='Main-Class: net.minecraft.bundler.Main'
+                'META-INF/versions.list'=(('0'*64)+"`t$Version`tserver.jar")
+                'META-INF/versions/server.jar'='fixture'
+                'version.json'=(@{id=$Version;protocol_version=$Protocol;java_version=$Java} | ConvertTo-Json)
+            }
+            foreach($name in $files.Keys){
+                $writer=[IO.StreamWriter]::new($zip.CreateEntry($name).Open())
+                try {$writer.Write($files[$name])} finally {$writer.Dispose()}
+            }
+        } finally {$zip.Dispose()}
+    } finally {$stream.Dispose()}
+    return $path
+}
+foreach($target in @(@('26.3',777,'26.3.0'),@('26.4',778,'26.4.0'),@('26.4.1',779,'26.4.1'))){
+    $jar=New-TestServerJar $target[0] $target[1]
+    $info=Get-BenchServerJarInfo $jar
+    Assert ($info.Version -ceq $target[0] -and $info.Protocol -eq $target[1] -and $info.JavaMajor -eq 25) 'Server release metadata mismatch'
+    $selection=Resolve-BenchServerInputs $target[2] $jar 'java.exe' $WorkFolder
+    Assert ($selection.Version -ceq $target[0]) 'Incorrect release normalization'
+}
+Assert ($null -eq (Get-BenchServerJarInfo (New-TestServerJar '26.4.1' 778))) '26.4.1 accepted protocol 778'
+Assert ($null -eq (Get-BenchServerJarInfo (New-TestServerJar '26.4.1' 779 21))) '26.4.1 accepted Java 21'
+Reject {Resolve-BenchServerInputs '26.4' $jar 'java.exe' $WorkFolder} 'Mismatched explicit release accepted'
+Reject {Resolve-BenchServerInputs '26.4.2' $jar 'java.exe' $WorkFolder} 'Unverified patch accepted'
 function Save-Trace([switch]$Raw){
     Write-Json $trace 'player-samples.json'
     if($Raw){
@@ -32,25 +64,43 @@ foreach($scenario in @(@{Count=1;Seconds=60;FourPhase=$false},@{Count=2;Seconds=
     $case=Join-Path $WorkFolder ('p'+$count+'_'+$seconds);[void][IO.Directory]::CreateDirectory($case)
     $nonce='a'*32
     $audit=[pscustomobject]@{SchemaVersion=5;PlayerSimulation=$true;ConnectedPlayer=$true;PlayerScenario='CreativeFlightSquare128-v2';PlayerCount=$count;PlayerNonce=$nonce;RequestedSeconds=$seconds;PhaseMode=$(if($fourPhase){'FourPhase'}else{'Fixed'})}
-    $plan=@{host='127.0.0.1';port=25597;count=$count;seconds=$seconds;fourPhase=$fourPhase;nonce=$nonce;version='26.3'}
+    $version=if($count -eq 2){'26.4.1'}elseif($fourPhase){'26.4'}else{'26.3'}
+    $plan=@{host='127.0.0.1';port=25597;count=$count;seconds=$seconds;fourPhase=$fourPhase;nonce=$nonce;version=$version}
     $summary=[pscustomobject]@{Count=$count;Nonce=$nonce;Graceful=$true;Error=$null}
     Write-Json $plan 'player-plan.json';Write-Json @{Pid=42;StartUtcTicks=123;Nonce=$nonce} 'player-process.json';Write-Json $summary 'player-summary.json'
     $trace=@();$events=@();$ops=@()
-    foreach($type in @('ready','armed','started')){$events+=@{type=$type;pid=42;nonce=$nonce;count=$count;version='26.3';viewDistance=32}}
+    foreach($type in @('ready','armed','started')){$events+=@{type=$type;pid=42;nonce=$nonce;count=$count;version=$version;viewDistance=32}}
+    if($count -eq 2){
+        # Exercise the shipping protected-flight workload, including the
+        # two-second probe cadence, alongside the legacy evidence fixtures.
+        $audit.PlayerScenario='CreativeFlightSquare128-v6'
+        $events[0].protocol=779
+        $events[1].protectedCount=$count
+    }
     for($t=0;$t -lt $seconds;$t++){
         if($t -gt 0){
             $players=@()
             $active=Active-Time $t
             for($i=0;$i -lt $count;$i++){$pos=Position $active $i;$players+=@{name=('TCB_Player'+($i+1).ToString('00'));x=$pos[0];y=320;z=$pos[1];moves=$active*20;distance=$active*4;chunks=$t+1}}
+            if($count -eq 2){foreach($player in $players){$player.y=300;$player.protected=$true;$player.health=20}}
             $payload=@{type='sample';pid=42;nonce=$nonce;elapsedMs=$t*1000;players=$players}
             $trace+=[pscustomobject]@{AtMs=($t*1000+20);Payload=$payload;CpuMs=$t*10;WorkingMiB=100};$events+=$payload
         }
+        if($count -eq 2 -and $t%2 -ne 0){continue}
         for($i=0;$i -lt $count;$i++){
             $name='TCB_Player'+($i+1).ToString('00');$pos=Position (Active-Time ($t+.2)) $i
             $commands=@(('execute if entity @a[name='+$name+',gamemode=creative]'),('data get entity '+$name+' Pos[0] 1000'),('data get entity '+$name+' Pos[2] 1000'))
             for($axis=0;$axis -lt 3;$axis++){
                 $result=if($axis -eq 0){1}elseif($axis -eq 1){[Math]::Floor($pos[0]*1000)}else{[Math]::Floor($pos[1]*1000)}
                 $ops+=[pscustomobject]@{Kind='PlayerProbe';Command=$commands[$axis];TimeBasis='Measured';Status='Executed';Result=$result;SubmittedMs=($t*1000+100);WrittenMs=($t*1000+101);AckMs=($t*1000+200)}
+            }
+        }
+    }
+    if($count -eq 2){
+        for($i=0;$i -lt $count;$i++){
+            $name='TCB_Player'+($i+1).ToString('00')
+            foreach($command in @("tp $name $($i*64) 300 0","effect give $name minecraft:resistance $($seconds+180) 4 true","damage $name 1 minecraft:generic")){
+                $ops+=[pscustomobject]@{Kind='PlayerSetup';Command=$command;TimeBasis='Startup';Status='Executed';Result=[int]($command -notlike 'damage *')}
             }
         }
     }
@@ -64,9 +114,24 @@ foreach($scenario in @(@{Count=1;Seconds=60;FourPhase=$false},@{Count=2;Seconds=
     if($fourPhase){Assert (@($metrics.ChunkWindows).Count -eq 5*$count) 'chunk deltas are present for the whole case and each of the four phases'}
     # Shared validation rules need one representative negative fixture, not three.
     if($count -eq 2){
+        Assert ($metrics.Protocol -eq 779) 'Wrong 26.4.1 protocol reported'
+        $events[0].protocol=778;Save-Trace -Raw
+        Reject {Test-BenchPlayerEvidence $case $audit $ops} 'Wrong protocol accepted on a 26.4.1 trace'
+        $events[0].Remove('protocol');Save-Trace -Raw
+        Reject {Test-BenchPlayerEvidence $case $audit $ops} 'Missing 779 protocol accepted'
+        $events[0].protocol=779
+        $events[1].type='started';$events[2].type='armed';Save-Trace -Raw
+        Reject {Test-BenchPlayerEvidence $case $audit $ops} 'Out-of-order player events accepted'
+        $events[1].type='armed';$events[2].type='started'
         $events[0].viewDistance=12;Save-Trace -Raw
-        Reject {Test-BenchPlayerEvidence $case $audit $ops} 'Twelve-chunk client cap accepted for v2 player scenario'
+        Reject {Test-BenchPlayerEvidence $case $audit $ops} 'Twelve-chunk client cap accepted'
         $events[0].viewDistance=32;Save-Trace -Raw
+        $ops[-1].Result=1
+        Reject {Test-BenchPlayerEvidence $case $audit $ops} 'Successful damage was accepted'
+        $ops[-1].Result=0
+        $trace[20].Payload.players[0].protected=$false;Save-Trace -Raw
+        Reject {Test-BenchPlayerEvidence $case $audit $ops} 'Lost protection accepted'
+        $trace[20].Payload.players[0].protected=$true;Save-Trace -Raw
         $written=$ops[0].WrittenMs;$ops[0].WrittenMs=$ops[0].AckMs+1
         $earlyAck=Test-BenchPlayerEvidence $case $audit $ops
         Assert ($earlyAck.Count -eq $count) 'A real reply racing write-completion was rejected'

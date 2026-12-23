@@ -145,7 +145,7 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
         $pauseText=if($m.JavaGCPauseMs.Count -eq 0){'0 pauses observed (JFR enabled)'}else{(F $m.JavaGCPauseMs.P50)+' / '+(F $m.JavaGCPauseMs.P95)+' / '+(F $m.JavaGCPauseMs.P99)+' / '+(F $m.JavaGCPauseMs.Max)}
         $lines.Add('| Java GC pause P50 / P95 / P99 / max (ms) | n/a | '+$pauseText+' |')
         $lines.Add('| Sampled allocation estimate (MiB/s) | n/a | '+(F $m.AllocationEstimatedMiBPerSecond)+' |')
-        $lines.Add('| TPS mean / median | n/a | '+(F $m.TPS.Mean)+' / '+(F $m.TPS.P50)+' |')
+        $lines.Add('| TPS time-weighted mean / interval median | n/a | '+(F $m.TPS.Mean)+' / '+(F $m.TPS.P50)+' |')
         $lines.Add('| Observed tick mean / P95 / P99 / peak (ms) | n/a | '+(F $m.ObservedTickMs.Mean)+' / '+(F $m.ObservedTickMs.P95)+' / '+(F $m.ObservedTickMs.P99)+' / '+(F $m.ObservedTickMs.Max)+' |')
         $lines.Add('| Observed tick overruns >50ms / TPS intervals <18 | n/a | '+$m.ObservedTickOverruns50Ms+' / '+$m.LowTpsIntervals+' |')
         $lines.Add('| WM_NULL responsiveness P95 (ms) | '+(F $m.UiPingMs.P95)+' | n/a |')
@@ -279,16 +279,11 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
                 $phaseOps=@($ops | Where-Object {$_.ScheduledMs -ge $from*1000 -and $_.ScheduledMs -lt $to*1000})
                 $handlerP95=(Get-BenchDistribution @($phaseOps | ForEach-Object {[double]$_.LatencyMs})).P95
                 $segment=@($beats | Where-Object {$_.AtMs -ge $from*1000 -and $_.AtMs -lt $to*1000})
-                $rates=New-Object 'System.Collections.Generic.List[double]'
-                for($i=1;$i -lt $segment.Count;$i++){
-                    $elapsed=([double]$segment[$i].AtMs-[double]$segment[$i-1].AtMs)/1000
-                    if($elapsed -gt 0){$rates.Add(([double]$segment[$i].GameTick-[double]$segment[$i-1].GameTick)/$elapsed)}
-                }
                 $gcP95=(Get-BenchDistribution @($gc | ForEach-Object {$_.DurationMs})).P95
                 $executed=@($phaseOps | Where-Object {$_.Status -eq 'Executed'}).Count
                 $timedOut=@($ui | Where-Object {$_.QueuedMs -ge $from*1000 -and $_.QueuedMs -lt $to*1000 -and $_.Status -eq 'TimedOut'}).Count
                 $heap=(Get-BenchDistribution @($within | ForEach-Object {$_.HeapUsedBytes/1MB})).Mean
-                $tpsMean=(Get-BenchDistribution $rates.ToArray()).Mean
+                $tpsMean=Get-BenchMeanTps $segment
                 $tickP95=(Get-BenchDistribution $tix).P95
                 $lines.Add('| '+$name+' | '+$phase[0].Samples+' | '+(F $phase[0].AppCpuCorePct.Mean)+' | '+(F $phase[0].JavaCpuCorePct.Mean)+' | '+(F $phase[0].JavaPrivateMB.Mean)+' | '+(F $heap)+' | '+$gc.Count+' / '+(F $gcP95)+' | '+(F $tpsMean)+' | '+(F $tickP95)+' | '+$executed+' / '+$phaseOps.Count+' | '+(F $handlerP95)+' | '+$timedOut+' |')
             }
