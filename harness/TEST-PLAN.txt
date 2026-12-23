@@ -62,7 +62,7 @@ world isolation remain enforced. Use NEW results for the live-player revision.
 
 Preflight verifies bundled Windows x64 Node.js and player-module checksums
 and requires an exact Minecraft protocol match. Its patched Mineflayer stack
-supports only native 26.3 (protocol 777) and 26.4 (protocol 778), with JDK 25.
+supports native 26.3 (777), 26.4 (778) and 26.4.1 (779), with JDK 25.
 A fresh stock npm install lacks the compatibility pins. Choose a matching server version/JAR.
 Normal TwitchCraft config is unaffected.
 
@@ -73,6 +73,14 @@ verifies and reuses all three captures. Custom counts use the configured
 counts for these selections.
 The startup smoke test, offline checks and Test-PlayersLive.ps1 run outside
 the 397 default performance cases.
+
+Mean TPS uses the first and last verified game-time acknowledgments for the
+run or phase. Each stored heartbeat must match a measured server command.
+The interval median and count below 18 TPS still describe individual intervals.
+The Minecraft warmup and timed windows are unchanged. Setup waits for actual
+client protection. Early teardown requires monitor completion, at least two
+seconds of grace and two additional JFR flushes observed after the workload.
+Without these signals, the original five-second grace period applies.
 
 Synthetic teardown waits for the monitor's final sample and the app audit.
 The original three-second grace period applies if the sample signal is missing.

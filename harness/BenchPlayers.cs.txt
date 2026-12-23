@@ -94,7 +94,8 @@ internal sealed class BenchPlayers : IAsyncDisposable
                     throw new InvalidDataException("A simulated player did not reject the pre-measurement damage check.");
             }
         }
-        await Task.Delay(1500,ct);
+        // The sidecar waits for actual client-side protection and teleport.
+        ThrowIfFailed();
         await SendAsync("arm");
         await armed.Task.WaitAsync(TimeSpan.FromSeconds(5),ct); ThrowIfFailed();
     }

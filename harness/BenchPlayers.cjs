@@ -6,14 +6,15 @@ const path = require('node:path')
 const { createRequire } = require('node:module')
 const modernRoot = path.join(__dirname, 'node_modules', 'ultrabench-26.4')
 const modernRequire = createRequire(path.join(modernRoot, 'package.json'))
+const protocols = new Map([['26.3', 777], ['26.4', 778], ['26.4.1', 779]])
 
 function requireForVersion (version) {
-  if (version !== '26.3' && version !== '26.4' && version !== '26.4.1') throw new Error(`Minecraft ${version} is not supported by UltraBench. Supported versions: 26.3, 26.4, 26.4.1.`)
+  if (!protocols.has(version)) throw new Error(`Minecraft ${version} is not supported by UltraBench. Supported versions: ${[...protocols.keys()].join(', ')}.`)
   if (version === '26.3') return require
   // Do not fall back to the incompatible legacy modules if this stack is missing.
   for (const name of ['mineflayer', 'minecraft-data', 'minecraft-protocol']) {
     const resolved = modernRequire.resolve(`${name}/package.json`)
-    if (!resolved.startsWith(modernRoot + path.sep)) throw new Error('The bundled Minecraft 26.4 runtime is incomplete. Rebuild or extract the complete package.')
+    if (!resolved.startsWith(modernRoot + path.sep)) throw new Error(`The bundled Minecraft ${version} runtime is incomplete. Rebuild or extract the complete package.`)
   }
   return modernRequire
 }
@@ -27,7 +28,9 @@ function checkVersion (version) {
   // Exact tested versions avoid silently substituting a different protocol.
   if (!testedVersions.includes(version)) throw new Error(`The pinned Mineflayer runtime does not support Minecraft ${version}.`)
   const data = minecraftData(version)
-  if (!data || data.version.minecraftVersion !== version || data.version.version !== ({ '26.3': 777, '26.4': 778, '26.4.1': 779 })[version]) {
+  if (!data || data.version.minecraftVersion !== version || data.version.version !== protocols.get(version) ||
+      !load('minecraft-protocol/src/version').supportedVersions.includes(version) ||
+      minecraftData(protocols.get(version))?.version.minecraftVersion !== version) {
     throw new Error(`Native protocol data for Minecraft ${version} is missing from the bundled simulator.`)
   }
   return { version, protocol: data.version.version, mineflayer: load('mineflayer/package.json').version, node: process.version }
@@ -58,7 +61,7 @@ async function run (config, createBot, input = process.stdin, output = process.s
   const c = validateConfig(config)
   createBot ??= requireForVersion(c.version)('mineflayer').createBot
   const states = []
-  let stopping = false; let armed = false; let started = null; let finished = false; let startOffsetMs = 0
+  let stopping = false; let arming = false; let armed = false; let started = null; let finished = false; let startOffsetMs = 0
   const elapsed = () => started === null ? 0 : Number(process.hrtime.bigint() - started) / 1e9 + startOffsetMs / 1000
   const send = (type, data = {}) => output.write(JSON.stringify({ type, nonce: c.nonce, pid: process.pid, ...data }) + '\n')
   function fail (error) {
@@ -113,10 +116,13 @@ async function run (config, createBot, input = process.stdin, output = process.s
     })
     bot.on('chunkColumnLoad', () => { s.chunks++ })
     bot.once('spawn', () => {
+      if (bot.version !== c.version || bot.protocolVersion !== protocols.get(c.version) || bot.settings.viewDistance !== 32) {
+        return fail(new Error(`${name} spawned with an unexpected Minecraft version, protocol or view distance.`))
+      }
       bot.creative.startFlying()
       bot.entity.velocity = bot.entity.velocity.scaled(0)
       s.spawned = true
-      if (states.length === c.count && states.every(p => p.spawned)) send('ready', { version: bot.version, count: c.count, viewDistance: bot.settings.viewDistance })
+      if (states.length === c.count && states.every(p => p.spawned)) send('ready', { version: bot.version, protocol: bot.protocolVersion, count: c.count, viewDistance: bot.settings.viewDistance })
     })
     // Each small flight step is transmitted by Mineflayer's normal movement
     // plugin. No server teleport or console command generates timed movement.
@@ -141,18 +147,27 @@ async function run (config, createBot, input = process.stdin, output = process.s
     }
     bot.once('spawn', () => { travel().catch(fail) })
   }
+  async function arm () {
+    // Server command acknowledgments can precede client effect/position packets.
+    // Only poll during setup, within the controller's five-second deadline.
+    const deadline = process.hrtime.bigint() + 4000000000n
+    while (!stopping && !states.every(s => s.spawned && isProtected(s.bot))) {
+      if (process.hrtime.bigint() >= deadline) throw new Error('Players did not confirm full health, Resistance V and safe altitude.')
+      await new Promise(resolve => setTimeout(resolve, 25))
+    }
+    if (stopping) return
+    for (const s of states) s.bot.creative.startFlying()
+    armed = true
+    send('armed', { count: c.count, protectedCount: c.count })
+  }
   const lines = readline.createInterface({ input })
   lines.on('line', line => {
     try {
       const command = JSON.parse(line)
       if (command.type === 'stop') { stop(); lines.close(); return }
-      if (command.type === 'arm' && !armed) {
-        if (!states.every(s => s.spawned && isProtected(s.bot))) {
-          throw new Error('Simulated players must be at full health with Resistance V at the safe flight altitude.')
-        }
-        for (const s of states) s.bot.creative.startFlying()
-        armed = true
-        send('armed', { count: c.count, protectedCount: c.count })
+      if (command.type === 'arm' && !arming && states.every(s => s.spawned)) {
+        arming = true
+        arm().catch(fail)
       } else if (command.type === 'start' && armed && started === null && Number.isFinite(command.elapsedMs) && command.elapsedMs >= 0 && command.elapsedMs < c.seconds * 1000) {
         startOffsetMs = command.elapsedMs
         started = process.hrtime.bigint()

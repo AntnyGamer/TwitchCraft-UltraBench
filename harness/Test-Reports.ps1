@@ -8,6 +8,16 @@ if(Test-Path -LiteralPath $WorkFolder){throw 'Choose a new report regression fol
 . (Join-Path $PSScriptRoot 'BenchValidation.ps1')
 $assertions=0
 function Assert([bool]$Pass,[string]$Message){if(-not $Pass){throw ('REPORT TEST FAILED: '+$Message)};$script:assertions++}
+$beats=@(@{AtMs=50;GameTick=100},@{AtMs=1550;GameTick=115},@{AtMs=2050;GameTick=125})
+Assert ((Get-BenchMeanTps $beats) -eq 12.5) 'Uneven 1.5s and 0.5s intervals must be weighted by elapsed time'
+Assert ($null -eq (Get-BenchMeanTps @($beats[0]))) 'One heartbeat cannot establish TPS'
+$queries=@(foreach($beat in $beats){[pscustomobject]@{Kind='Heartbeat';Command='time query gametime';Status='Executed';TimeBasis='Measured';AckMs=$beat.AtMs;Result=$beat.GameTick}})
+$queries[-1].Kind='Boundary'
+Assert-BenchHeartbeatEvidence $beats $queries
+$queries[1].Result++
+$rejected=$false
+try {Assert-BenchHeartbeatEvidence $beats $queries} catch {$rejected=$true}
+Assert $rejected 'A changed game-time command result was accepted'
 function Json($Value,[string]$Path){[IO.File]::WriteAllText($Path,(ConvertTo-Json -InputObject $Value -Depth 15))}
 function Dist([double]$Mean,[int]$Count=10){return @{Count=$Count;Mean=$Mean;P50=$Mean;P95=$Mean;P99=$Mean;Max=$Mean}}
 $tool=Join-Path $WorkFolder 'format-tool';[void][IO.Directory]::CreateDirectory($tool)

@@ -160,6 +160,35 @@ public partial class TwitchCraft
         _ = RunBenchHeapAsync();
     }
 
+    // Follow only fresh JVM samples after timing. The monitor can finish
+    // before JFR delivers the last allocation and pause events.
+    private static async Task WaitForBenchDrainAsync(string finishPath, string folder, CancellationToken ct)
+    {
+        var grace=Stopwatch.StartNew();
+        using var stream=new FileStream(Path.Combine(folder,"jvm-samples.jsonl"),FileMode.Open,FileAccess.Read,FileShare.ReadWrite);
+        stream.Seek(0,SeekOrigin.End);
+        using var reader=new StreamReader(stream);
+        long? firstFlush=null;
+        string pending="";
+        while (grace.ElapsedMilliseconds<5000) {
+            await Task.Delay(100,ct);
+            // A concurrent append may end midway through a JSON line.
+            pending+=await reader.ReadToEndAsync(ct);
+            int newline;
+            while ((newline=pending.IndexOf('\n'))>=0) {
+                string line=pending[..newline];
+                pending=pending[(newline+1)..];
+                // Seeking to the tail can also land within the first append.
+                if (!line.StartsWith('{')) continue;
+                using var sample=JsonDocument.Parse(line);
+                long flushes=sample.RootElement.GetProperty("JfrFlushes").GetInt64();
+                firstFlush??=flushes;
+                if (grace.ElapsedMilliseconds>=2000 && flushes>=firstFlush.Value+2 && File.Exists(finishPath)) return;
+            }
+        }
+        // Retain the full legacy grace period on a slow or missing signal.
+    }
+
     private async Task RunBenchHeapAsync()
     {
         string Env(string name) => Environment.GetEnvironmentVariable(name) ?? "";
@@ -438,8 +467,7 @@ public partial class TwitchCraft
                 if (initialViewerBalances[i] - finalViewerBalances[i] != expectedViewerSpend[i])
                     throw new InvalidDataException("Actual token balance disagreed with payment evidence for viewer " + (i + 1));
             if (missedDeadlines>0 || missedChatDeadlines>0 || console.PauseLines>0) throw new InvalidDataException("Missed workload deadlines or server pause detected.");
-            // Leave both processes alive while the monitor completes its final sample.
-            await Task.Delay(5000);
+            await WaitForBenchDrainAsync(Env("TCB_FINISH_FLAG"),Path.GetDirectoryName(auditPath)!,cts.Token);
         }
         catch (Exception ex)
         {

@@ -47,7 +47,7 @@ if ($FourPhase -and ($Minutes -ne 20 -or $Repeats -ne 1)) {throw 'Automated four
 $serverWork=Join-Path $OutputFolder 'server-work'
 $planPath=Join-Path $OutputFolder 'autoheap-plan.json'
 $envs=@('TCB_PLAYER_NODE','TCB_PLAYER_SCRIPT','TCB_PLAYER_COUNT','TCB_JVM_AGENT','TCB_JVM_DIR','TCB_JVM_NONCE','TCB_LOCAL_PATH','TCB_HEAP_PHASE_MODE','TCB_HEAP_MODE','TCB_HEAP_CONFIG','TCB_BENCH_SERVER_DIR','TCB_DATA_DIR','TCB_HEAP_GB','TCB_PROFILE','TCB_WORKLOAD','TCB_SECONDS','TCB_READY_FLAG','TCB_START_FLAG','TCB_AUDIT','TCB_JAVA_SPAWN_FLAG','TCB_SYNTHETIC')
-$envs+=@('TCB_TWITCH_LOG_LINES','TCB_REGISTERED_COMMAND_SMOKE')
+$envs+=@('TCB_TWITCH_LOG_LINES','TCB_REGISTERED_COMMAND_SMOKE','TCB_FINISH_FLAG')
 $running=$null
 $javaIdentity=$null
 $lockStream=$null
@@ -180,6 +180,7 @@ function Assert-Environment {
     $script:runnerHash=(Get-FileHash -LiteralPath (Join-Path $root 'Run-AutoHeap.ps1') -Algorithm SHA256).Hash
     $script:monitorHash=(Get-FileHash -LiteralPath (Join-Path $root 'TwitchCraftBench.ps1') -Algorithm SHA256).Hash
     $script:playerRuntime=Initialize-BenchPlayers $script:version
+    if($script:playerRuntime.Protocol -ne (Get-BenchExpectedProtocol $script:version)){throw 'Player runtime protocol does not match the selected server.'}
     $script:sourceDetails=[pscustomobject]@{PlayerCounts=$PlayerCounts;PlayerRuntime=$script:playerRuntime;PlayerScriptSha256=(Get-FileHash -LiteralPath (Join-Path $root 'BenchPlayers.cjs') -Algorithm SHA256).Hash;PlayerHarnessSha256=(Get-FileHash -LiteralPath (Join-Path $root 'BenchPlayers.cs.txt') -Algorithm SHA256).Hash;Version=$script:version;JavaSha256=$script:javaHash;JarSha256=$script:jarHash;AppBuildFingerprint=$script:appHash;HarnessSha256=$script:harnessHash;RunnerSha256=$script:runnerHash;MonitorSha256=$script:monitorHash;Minutes=$Minutes;Repeats=$Repeats;LocalPath=[bool]$LocalPath;ExtraMode=$ExtraMode;ValidationSha256=$script:validationHash;JvmAgentSha256=$script:agentHash;EvidenceSha256=$script:evidenceHash;LocalPathSha256=$script:localPathHash;Scheme=$(if($FourPhase){'20min real Java four-phase with registered mixed TwitchCraft IRC commands and synthetic chat UI'}else{'real Java Xms2G Xmx2/4/8/16G + registered mixed TwitchCraft IRC commands and synthetic chat UI; not live Twitch'})}
 }
 function Assert-BenchmarkPortAvailable {
@@ -265,7 +266,9 @@ function Test-SavedRow($row, $ValidatedJustNow=$null,[hashtable]$Cache=$null) {
           [string]::IsNullOrWhiteSpace([string]$a.Error) -and $a.ConsoleCommands -gt 0 -and
           $a.ConsoleCommands -eq $a.ExpectedConsoleCommands -and
           $a.SyntheticChatLines -eq $a.ExpectedSyntheticChatLines)
-        if (-not $ok -or $a.SchemaVersion -ne 5 -or $a.PlayerCount -ne $PlayerCount) {return $false}
+        if (-not $ok -or $a.SchemaVersion -ne 5 -or $a.PlayerCount -ne $PlayerCount -or
+            $validation.Metrics.Players.MinecraftVersion -cne $script:version -or
+            $validation.Metrics.Players.Protocol -ne $script:playerRuntime.Protocol) {return $false}
         if ($TwitchLogLines -and $a.EffectiveTwitchLogLines -ne $TwitchLogLines) {return $false}
         if ($RegisteredCommandSmoke -and -not $a.RegisteredCommandSmoke.Verified) {return $false}
         $viewExpected=if($row.Profile -eq 'Minimum'){2}elseif($row.Profile -eq 'Maximum'){32}else{12}
@@ -396,6 +399,7 @@ try {
             $env:TCB_REGISTERED_COMMAND_SMOKE=$(if($RegisteredCommandSmoke){'1'}else{$null})
             $env:TCB_WORKLOAD=$test.Load;$env:TCB_SECONDS=[string]($Minutes*60)
             $env:TCB_READY_FLAG=$ready;$env:TCB_JAVA_SPAWN_FLAG=$spawn;$env:TCB_START_FLAG=$go;$env:TCB_AUDIT=$audit
+            $env:TCB_FINISH_FLAG=Join-Path $caseDir 'monitor-finished.flag'
             $running=Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe) -WindowStyle Hidden -PassThru
             $runPid=$running.Id;$runStart=$running.StartTime.ToUniversalTime().Ticks
             $failureKind='Readiness'
@@ -422,7 +426,7 @@ try {
             $heapCommandHash=Confirm-JavaHeapArguments ([int]$r.JavaPid) ([long]$r.JavaStartUtcTicks) ([int]$test.HeapGB)
             $failureKind='Measurements'
             $consecutiveReadinessFailures=0
-            & (Join-Path $root 'TwitchCraftBench.ps1') -Mode Attach -Exe $exe -TargetPid $runPid -JavaPid ([int]$r.JavaPid) -Minutes $Minutes -IntervalSeconds 1 -Scenario $key -PhaseMode $(if($FourPhase){'FourPhase'}else{'Fixed'}) -WorkloadSource Synthetic -NoReportOpen -StartSignalFile $go -PauseAfterCaseFile $pauseAfterCase -OutputFolder $monitor
+            & (Join-Path $root 'TwitchCraftBench.ps1') -Mode Attach -Exe $exe -TargetPid $runPid -JavaPid ([int]$r.JavaPid) -Minutes $Minutes -IntervalSeconds 1 -Scenario $key -PhaseMode $(if($FourPhase){'FourPhase'}else{'Fixed'}) -WorkloadSource Synthetic -NoReportOpen -StartSignalFile $go -FinishSignalFile $env:TCB_FINISH_FLAG -PauseAfterCaseFile $pauseAfterCase -OutputFolder $monitor
             if ($LASTEXITCODE -ne 0) {throw 'Monitor failed.'}
             # Maximum profile allows 60 s graceful Java shutdown; leave room
             # for Java flushing and WPF closure before declaring failure.

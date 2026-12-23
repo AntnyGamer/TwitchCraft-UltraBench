@@ -1,3 +1,14 @@
+MINECRAFT 26.4.1 PLAYER PREFLIGHT - 2026-12-23
+=================================================
+Test-PlayersLive.ps1 passed on Windows x64 with TwitchCraft 577798b,
+JDK 25.0.2, Node v24.22.2 and the official 26.4.1 server. Both Normal
+4 GiB Low cases ran for 60 seconds. All three clients reported protocol
+779. Each case delivered 60 commands and 60 chat lines with no failures.
+The one-player case recorded 345 new chunk deliveries and the two-player
+case recorded 886. Both passed movement, protection, telemetry, payment
+and graceful shutdown validation. These are compatibility checks only.
+The full 397-case suite was not run.
+
 TWITCHCRAFT ULTRABENCH 1.0 - REVIEWED-11 VALIDATION
 =================================================
 Four 60-second synthetic stress captures from the isolated build passed the

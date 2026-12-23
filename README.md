@@ -22,9 +22,29 @@ python .\build_exe.py 'C:\path\to\original\TwitchCraft-UltraBench.exe' .\TwitchC
 .\TwitchCraft-UltraBench-Reviewed-16.exe --check
 ```
 
-The original launcher source is required to rebuild the bootstrap from source. This repository includes the benchmark scripts, their instrumentation and tests, and the repacker. The executable carries the original verified Node executable and freshly assembled, checksummed player modules. Minecraft 26.3 (protocol 777) uses the existing compatibility forks; Minecraft 26.4 (protocol 778) uses the separately pinned upstream gameplay/protocol patches. The two stacks remain isolated because the newer fork does not support 26.3. UltraBench supports only Minecraft 26.3 and 26.4 (JDK 25); all older and unverified versions are rejected. Exact native protocol checks and loopback-only connections remain enforced.
+The original launcher source is required to rebuild the bootstrap from source. This repository includes the benchmark scripts, their instrumentation and tests, and the repacker. The executable carries the original verified Node executable and freshly assembled, checksummed player modules.
+
+| Minecraft Java Edition | Protocol | Player runtime |
+| --- | --- | --- |
+| 26.3 | 777 | Isolated legacy compatibility forks |
+| 26.4 | 778 | Pinned Volmit gameplay and protocol stack |
+| 26.4.1 | 779 | Same pinned stack with a dedicated 779 data index and game-rule codec |
+
+All three require Windows x64 JDK 25. For 26.4.1, use a TwitchCraft checkout that lists this release. The builder applies the protocol changes in `install_protocol_779` to the locked dependencies. UltraBench checks the JAR metadata, the player runtime, and every spawned player's protocol. Only loopback connections to the disposable server are allowed.
 
 To reproduce and test the player runtime from a source checkout (without an original executable), run `python prepare_player_runtime.py --output <new-scratch-directory>`. The script uses both lockfiles, verifies the legacy overlay archive hashes, regenerates the data index, and runs the player tests. A plain `npm ci` is not the packaged runtime. The tracked `harness/PLAYER-RUNTIME.sha256` records the original archive's provenance; the repacker generates a fresh manifest for the actual payload.
+
+## Short live check
+
+Run this from the assembled harness with a matching server JAR and its already accepted EULA. Use a fresh results directory outside the server and TwitchCraft source folders.
+
+```powershell
+.\Test-PlayersLive.ps1 -Source 'C:\src\TwitchCraft' -BenchmarkVersion '26.4.1' -BenchmarkServerJar 'C:\MC\server-26.4.1.jar' -OutputFolder 'C:\Bench\live-779'
+```
+
+The check builds TwitchCraft once and runs separate 60-second one- and two-player cases in one batch. For a full study, use the normal preflight so its successful cases count toward the matrix. Keep the timed windows, warmup and repetitions intact. Player setup waits for protection and altitude confirmation. After timing, the app can leave the five-second grace period early once the monitor finishes, at least two seconds pass and fresh JVM samples show two more flight recorder flushes.
+
+Mean TPS uses total tick advance divided by elapsed time between the first and last acknowledged game-time commands. Each heartbeat must match the recorded command result and timestamp. The interval median and low-TPS interval count remain available. Recompute older reports with the same validator before comparing them.
 
 ## Real command-handling workload
 

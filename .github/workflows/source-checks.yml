@@ -16,7 +16,7 @@ jobs:
       - uses: actions/setup-java@v6.3.0
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '25'
           problem-matcher: true
       - uses: actions/setup-node@v7.2.0
         with:
@@ -83,6 +83,16 @@ jobs:
           $folder = Join-Path $env:RUNNER_TEMP ('report-fixtures-' + $env:GITHUB_RUN_ID + '-' + $env:GITHUB_RUN_ATTEMPT)
           & .\harness\Test-Reports.ps1 -WorkFolder $folder
           if (-not $?) { throw 'Offline report checks failed' }
+          & .\harness\Test-Comparisons.ps1 -WorkFolder ($folder + '-comparisons')
+          if (-not $?) { throw 'Comparison checks failed' }
+
+      - name: Exercise the player controller and JVM evidence writer
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $folder = Join-Path $env:RUNNER_TEMP ('controller-' + $env:GITHUB_RUN_ID + '-' + $env:GITHUB_RUN_ATTEMPT)
+          & .\harness\Test-PlayersController.ps1 -WorkFolder $folder
+          & .\harness\Test-JvmAgent.ps1 -JdkHome $env:JAVA_HOME -WorkFolder ($folder + '-agent')
 
       - name: Build and test both pinned player runtimes
         shell: pwsh
