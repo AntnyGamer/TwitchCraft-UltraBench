@@ -6,7 +6,7 @@ const { validateConfig, activeAt } = require('./BenchPlayers.cjs')
 
 const plan = { host: '127.0.0.1', port: 25597, count: 2, nonce: 'a'.repeat(32), version: '26.3', seconds: 120, fourPhase: false }
 
-for (const [version, protocol] of [['26.3', 777], ['26.4', 778]]) {
+for (const [version, protocol] of [['26.3', 777], ['26.4', 778], ['26.4.1', 779]]) {
   test(`${version} is a native protocol target`, () => {
     const child = spawnSync(process.execPath, [require.resolve('./BenchPlayers.cjs'), '--check', version], { encoding: 'utf8' })
     assert.equal(child.status, 0, child.stderr)
