@@ -165,27 +165,43 @@ public partial class TwitchCraft
     private static async Task WaitForBenchDrainAsync(string finishPath, string folder, CancellationToken ct)
     {
         var grace=Stopwatch.StartNew();
-        using var stream=new FileStream(Path.Combine(folder,"jvm-samples.jsonl"),FileMode.Open,FileAccess.Read,FileShare.ReadWrite);
-        stream.Seek(0,SeekOrigin.End);
-        using var reader=new StreamReader(stream);
-        long? firstFlush=null;
+        StreamReader? reader=null;
+        long? firstFlush=null, latestFlush=null;
         string pending="";
-        while (grace.ElapsedMilliseconds<5000) {
-            await Task.Delay(100,ct);
-            // A concurrent append may end midway through a JSON line.
-            pending+=await reader.ReadToEndAsync(ct);
-            int newline;
-            while ((newline=pending.IndexOf('\n'))>=0) {
-                string line=pending[..newline];
-                pending=pending[(newline+1)..];
-                // Seeking to the tail can also land within the first append.
-                if (!line.StartsWith('{')) continue;
-                using var sample=JsonDocument.Parse(line);
-                long flushes=sample.RootElement.GetProperty("JfrFlushes").GetInt64();
-                firstFlush??=flushes;
-                if (grace.ElapsedMilliseconds>=2000 && flushes>=firstFlush.Value+2 && File.Exists(finishPath)) return;
+        try {
+            while (grace.ElapsedMilliseconds<5000) {
+                await Task.Delay(100,ct);
+                if (reader==null) {
+                    try {
+                        var stream=new FileStream(Path.Combine(folder,"jvm-samples.jsonl"),FileMode.Open,FileAccess.Read,FileShare.ReadWrite);
+                        stream.Seek(0,SeekOrigin.End);
+                        reader=new StreamReader(stream);
+                    }
+                    catch (IOException) { continue; }
+                    catch (UnauthorizedAccessException) { continue; }
+                }
+                try {
+                    // A concurrent append may end midway through a JSON line.
+                    pending+=await reader.ReadToEndAsync(ct);
+                }
+                catch (IOException) { reader.Dispose(); reader=null; pending=""; continue; }
+                int newline;
+                while ((newline=pending.IndexOf('\n'))>=0) {
+                    string line=pending[..newline].Trim();
+                    pending=pending[(newline+1)..];
+                    if (!line.StartsWith('{')) continue;
+                    try {
+                        using var sample=JsonDocument.Parse(line);
+                        if (!sample.RootElement.TryGetProperty("JfrFlushes",out var value) || !value.TryGetInt64(out long flushes)) continue;
+                        firstFlush??=flushes;
+                        latestFlush=flushes;
+                    }
+                    catch (JsonException) { /* Incomplete/corrupt samples cannot shorten the fallback. */ }
+                }
+                if (grace.ElapsedMilliseconds>=2000 && latestFlush>=firstFlush+2 && File.Exists(finishPath)) return;
             }
         }
+        finally { reader?.Dispose(); }
         // Retain the full legacy grace period on a slow or missing signal.
     }
 
