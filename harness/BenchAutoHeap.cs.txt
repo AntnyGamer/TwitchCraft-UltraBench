@@ -192,13 +192,13 @@ public partial class TwitchCraft
                     if (!line.StartsWith('{')) continue;
                     try {
                         using var sample=JsonDocument.Parse(line);
-                        if (!sample.RootElement.TryGetProperty("JfrFlushes",out var value) || !value.TryGetInt64(out long flushes)) continue;
+                        if (!sample.RootElement.TryGetProperty("JfrFlushes",out var value) || value.ValueKind!=JsonValueKind.Number || !value.TryGetInt64(out long flushes) || flushes<0) continue;
                         firstFlush??=flushes;
                         latestFlush=flushes;
                     }
                     catch (JsonException) { /* Incomplete/corrupt samples cannot shorten the fallback. */ }
                 }
-                if (grace.ElapsedMilliseconds>=2000 && latestFlush>=firstFlush+2 && File.Exists(finishPath)) return;
+                if (grace.ElapsedMilliseconds>=2000 && latestFlush-firstFlush>=2 && File.Exists(finishPath)) return;
             }
         }
         finally { reader?.Dispose(); }
