@@ -13,6 +13,20 @@ Windows x64 benchmark harness and executable packaging for TwitchCraft. The benc
 
 The Minecraft trials need a prepared server JAR beside its accepted EULA and a compatible JDK. Use `-BenchmarkServerDirectory` when the server is in a custom directory. Detailed procedures are in [the harness guide](harness/READ-ME-FIRST.txt).
 
+## Storage and recovery
+
+Use a fresh results directory with this build. Keep the original toolkit to resume older runs. A saved Minecraft index needs its original plan and stage paths. A full unattended run defers early stage reports until the stage has been checked. The preflight-only command still produces reports.
+
+The runner checks free space before building and starting each new case. The default minimum is 2 GiB plus one server JAR for Minecraft. Set `TCB_MIN_FREE_MIB` to a positive whole number of MiB to change the reserve. Allow extra space for world growth and operating system activity. A storage pause returns exit code 3. Restore free space or write access and resume from the last published checkpoint. Never delete the original server, case evidence or matrix.
+
+Set `TCB_SKIP_CASE_HTML=1` to omit individual HTML reports during automated measurements. Raw sample CSVs, summaries, evidence and aggregate reports remain available. For a read-only breakdown of logical file sizes, run the following from the extracted harness with the benchmark stopped.
+
+```powershell
+.\Measure-UltraBenchStorage.ps1 -Path 'D:\Bench\Results' | Format-Table -AutoSize
+```
+
+Only the verified private server JAR can be reused between cases. Each world is recreated. The tool rechecks both source and private JAR hashes. Compact JSON preserves the original operation records, and the player build removes whitespace from Java Edition data without removing version paths.
+
 ## Rebuild the executable
 
 Keep a copy of the original Reviewed-15 Windows x64 executable. The repacker checks that exact input, imports its compiled launcher and verified Node executable, rebuilds both pinned dependency trees, and installs the first-party harness files from this directory. Use Python 3.12 or newer and Node.js with npm. The build requires network access to the locked registry packages and SHA-256-verified compatibility archives.

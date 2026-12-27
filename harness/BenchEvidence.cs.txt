@@ -204,9 +204,39 @@ internal static class BenchStats
         double? At(double p) => v.Length==0 ? null : v[Math.Max(0,(int)Math.Ceiling(v.Length*p)-1)];
         return new { Count=v.Length, Mean=v.Length==0?(double?)null:v.Average(), P50=At(.5), P95=At(.95), P99=At(.99), Max=At(1) };
     }
-    internal static void AtomicJson(string path, object value)
+    internal const int EvidenceWriteExitCode = 74;
+    // The exit code reaches the runner even when the volume cannot store a diagnostic.
+    internal static void ReportEvidenceFailure(string path, Exception error)
     {
-        File.WriteAllText(path+".tmp", JsonSerializer.Serialize(value,new JsonSerializerOptions { WriteIndented=true }));
-        File.Move(path+".tmp",path,true);
+        try
+        {
+            var folder = Environment.GetEnvironmentVariable("TCB_DATA_DIR");
+            if (!string.IsNullOrEmpty(folder))
+                File.WriteAllText(Path.Combine(folder,"evidence-error.txt"),
+                    $"{path} ({error.GetType().Name}, 0x{error.HResult:X8}) {error.Message}");
+        }
+        catch (Exception) { /* best effort on a full or inaccessible volume */ }
+    }
+
+    private static readonly JsonSerializerOptions Pretty = new() { WriteIndented=true };
+    internal static void AtomicJson(string path, object value, bool compact=false)
+    {
+        // Publish only after the entire trace closes successfully. CreateNew
+        // ensures that cleanup can only target this attempt's temporary file.
+        string pending = Path.Combine(Path.GetDirectoryName(path) ?? "", Path.GetRandomFileName()+".tmp");
+        var stream = new FileStream(pending, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        try
+        {
+            using (stream)
+                JsonSerializer.Serialize(stream, value, compact ? JsonSerializerOptions.Default : Pretty);
+            File.Move(pending, path, true);
+        }
+        catch
+        {
+            try { File.Delete(pending); }
+            catch (IOException) { } // Preserve the original write error.
+            catch (UnauthorizedAccessException) { }
+            throw;
+        }
     }
 }

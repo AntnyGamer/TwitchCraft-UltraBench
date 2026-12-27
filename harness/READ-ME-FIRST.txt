@@ -143,6 +143,20 @@ CONNECTED players, not an empty-server baseline. Existing console/chat rates
 and measurement durations are retained. Joining, teleport setup and world
 warmup occur before timing; console teleporting does not generate timed movement.
 
+STORAGE AND PAUSING
+--------------------
+Use a fresh results folder for this build. Keep older results with the toolkit
+that created them. Restore the original paths and plan to resume a saved run.
+The free-space check defaults to 2048 MiB plus one server JAR for Minecraft.
+TCB_MIN_FREE_MIB sets the reserve in whole MiB. Allow extra space for growth
+during a case. A storage pause returns code 3. Free space or restore write
+access and resume the same run. Check the last published CSV for progress.
+The console records changes in free bytes across cases, including other apps.
+Set TCB_SKIP_CASE_HTML=1 to omit automated per-case HTML. Keep all raw evidence.
+Use Measure-UltraBenchStorage.ps1 -Path <results folder> to inspect disk usage.
+Preflight-only still writes early reports. A full run writes each stage report
+after visiting the complete stage, so an interrupted stage can have an old report.
+
 DEFAULT PERFORMANCE PLAN
 ------------------------
 72 synthetic 2-minute tests + 16 diagnostic 1-minute tests

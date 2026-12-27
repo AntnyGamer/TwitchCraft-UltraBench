@@ -53,7 +53,15 @@ if($null -ne $ExpectedMatrices) {
     $matrices=@(Get-ChildItem -LiteralPath $Folder -Recurse -File -Filter '*.csv' | Where-Object {$_.Name -in @('autoheap-matrix.csv','auto-fourphase-matrix.csv','local-irc-path.csv','chat-spike-matrix.csv')})
 }
 $matrices=@($matrices | Sort-Object FullName -Unique)
-foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.FullName)){
+foreach($matrix in $matrices){
+    # Exclude every occurrence of an ambiguous key, including the first.
+    $records=@(Import-Csv -LiteralPath $matrix.FullName)
+    $keys=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    $duplicates=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    foreach($record in $records){
+        if(-not $keys.Add([string]$record.Key)){[void]$duplicates.Add([string]$record.Key)}
+    }
+    foreach($row in $records){
     $label=[string]$row.Key
     $check=$coverage[$matrix.FullName]
     if($null -ne $check) {
@@ -69,6 +77,10 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
             continue
         }
     }
+    if($duplicates.Contains($label)){
+        $lines.Add('- INVALID '+$label+': ambiguous index key, all copies excluded.')
+        continue
+    }
     try {
         $validationPassed=$false
         # Rows already marked invalid cannot enter aggregates; preserve their
@@ -77,9 +89,7 @@ foreach($matrix in $matrices){foreach($row in @(Import-Csv -LiteralPath $matrix.
             $lines.Add('- INVALID '+$label+': '+$row.Reason+'. Case already marked invalid; no evidence revalidation performed.')
         } else {
             $caseDir=Split-Path -Parent $row.AuditPath
-            if($null -ne $check -and
-                (-not [string]::Equals([IO.Path]::GetFullPath((Split-Path -Parent $caseDir)),$matrix.DirectoryName,[StringComparison]::OrdinalIgnoreCase) -or
-                 -not [string]::Equals([IO.Path]::GetFullPath($row.MonitorFolder),(Join-Path ([IO.Path]::GetFullPath($caseDir)) 'monitor'),[StringComparison]::OrdinalIgnoreCase))) {
+            if($null -ne $check -and -not (Test-BenchStagePaths $row $matrix.DirectoryName)){
                 throw 'Evidence is outside the planned stage or its case monitor folder.'
             }
             $evidence=Get-BenchReportEvidence $row $ValidatedEvidenceCache $reportValidatorFingerprint

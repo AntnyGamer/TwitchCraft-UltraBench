@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
@@ -15,7 +16,8 @@ def npm_ci(folder):
     if not npm:
         raise RuntimeError("Install Node.js and npm before preparing the player runtime.")
     subprocess.run(
-        [npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund"],
+        # No CLI shims are needed. Nested .bin symlinks break the payload manifest.
+        [npm, "ci", "--no-bin-links", "--ignore-scripts", "--no-audit", "--no-fund"],
         cwd=folder, check=True,
     )
 
@@ -48,6 +50,27 @@ def overlay(pin, modules, scratch):
                 raise ValueError(f"Unexpected compatibility archive entry: {member.name}")
             members.append(member.replace(name="/".join(relative)))
         bundle.extractall(target, members=members, filter="data")
+
+
+# Keep every version and data path. Match strings before whitespace so escapes,
+# duplicate keys, numeric spellings and the order of entries survive unchanged.
+_JSON_TOKEN = re.compile(rb'"(?:[^"\\]++|\\.)*+"|[ \t\r\n]+')
+
+
+def compact_java_data(modules):
+    root = modules / "minecraft-data/minecraft-data/data/pc"
+    saved = 0
+    for path in root.rglob("*.json"):
+        if path.is_symlink():
+            raise ValueError(f"Unexpected linked dataset: {path}")
+        original = path.read_bytes()
+        compact = _JSON_TOKEN.sub(lambda m: m[0] if m[0].startswith(b'"') else b'', original)
+        if len(compact) < len(original):
+            if json.loads(compact) != json.loads(original):
+                raise ValueError(f"Compaction changed dataset: {path}")
+            path.write_bytes(compact)
+            saved += len(original) - len(compact)
+    return saved
 
 
 def prune_modules(modules):
@@ -136,6 +159,8 @@ def prepare(harness, output):
     install_protocol_779(modern / "node_modules", node)
     prune_modules(modern / "node_modules")
 
+    saved = compact_java_data(modules) + compact_java_data(modern / "node_modules")
+    print(f"Removed {saved:,} bytes of JSON whitespace from player data.")
     subprocess.run([node, "--test", "Test-Players.cjs"], cwd=output, check=True)
     return modules
 

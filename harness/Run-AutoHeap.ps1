@@ -9,7 +9,8 @@ param([Parameter(Mandatory=$true)][string]$SyntheticFolder,
       [ValidateSet(0,250,5000)][int]$TwitchLogLines=0, [switch]$RegisteredCommandSmoke,
       [ValidateSet('Standard','ChatSpike')][string]$ExtraMode='Standard',
       [ValidateCount(1,8)][ValidateRange(1,8)][int[]]$PlayerCounts=@(1,2), [string]$BenchmarkVersion='', [string]$BenchmarkServerJar='',
-      [string]$BenchmarkJavaExe='', [hashtable]$ValidatedEvidenceCache=$null, [string]$BenchmarkServerDirectory='')
+      [string]$BenchmarkJavaExe='', [hashtable]$ValidatedEvidenceCache=$null, [string]$BenchmarkServerDirectory='',
+      [switch]$DeferStageReport)
 Set-StrictMode -Version 2
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -197,6 +198,7 @@ function Assert-BenchmarkPortAvailable {
     }
 }
 function New-ServerFolder([string]$Profile) {
+    $jar=Join-Path $serverWork 'server.jar'
     $marker=Join-Path $serverWork '.ultrabench-private-server'
     if (Test-Path -LiteralPath $serverWork -PathType Container) {
         $dir=Get-Item -LiteralPath $serverWork -Force
@@ -206,13 +208,26 @@ function New-ServerFolder([string]$Profile) {
         }
         Assert-NoLinkedAncestor $serverWork
         if (@(Get-ChildItem -LiteralPath $serverWork -Force -Recurse | Where-Object {($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0}).Count -gt 0) {throw 'Refusing to clear a private server containing a linked child.'}
-        Remove-Item -LiteralPath $serverWork -Recurse -Force -ErrorAction Stop
+        # Reuse only a byte-identical private JAR. Never hard-link the source.
+        if((Get-FileHash -LiteralPath $script:sourceJar -Algorithm SHA256).Hash -ine $script:jarHash){
+            throw 'Source server JAR changed during the run. Start a fresh run.'
+        }
+        $keepJar=(Test-Path -LiteralPath $jar -PathType Leaf) -and
+            (Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash -ieq $script:jarHash
+        foreach($item in @(Get-ChildItem -LiteralPath $serverWork -Force)){
+            if($item.Name -ceq '.ultrabench-private-server' -or ($keepJar -and $item.Name -ceq 'server.jar')){continue}
+            Remove-Item -LiteralPath $item.FullName -Recurse -Force -ErrorAction Stop
+        }
     }
-    [void][IO.Directory]::CreateDirectory($serverWork)
-    [IO.File]::WriteAllText($marker,'Private disposable TwitchCraft UltraBench world. Not an original Minecraft world.')
-    Copy-Item -LiteralPath $script:sourceJar -Destination (Join-Path $serverWork 'server.jar') -Force
-    if((Get-FileHash -LiteralPath (Join-Path $serverWork 'server.jar') -Algorithm SHA256).Hash -ine $script:jarHash){
-        throw 'Source server JAR changed during the run or its private copy is corrupt; refusing mixed server versions.'
+    if(-not (Test-Path -LiteralPath $serverWork)){
+        [void][IO.Directory]::CreateDirectory($serverWork)
+        [IO.File]::WriteAllText($marker,'Private disposable TwitchCraft UltraBench world. Not an original Minecraft world.')
+    }
+    if(-not (Test-Path -LiteralPath $jar -PathType Leaf)){
+        [IO.File]::Copy($script:sourceJar,$jar,$false)
+        if((Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash -ine $script:jarHash){
+            throw 'Source server JAR changed during the run or its private copy is corrupt. Refusing mixed server versions.'
+        }
     }
     Copy-Item -LiteralPath $script:eula -Destination (Join-Path $serverWork 'eula.txt') -Force
     # Original stress-extreme profile requests; Minecraft may clamp unsupported
@@ -237,7 +252,8 @@ function Test-SavedRow($row, $ValidatedJustNow=$null,[hashtable]$Cache=$null) {
     # independently validates saved evidence.
 
     try {
-        if ($row.ValidRun -ne 'True' -or $row.JavaCommandlineSha256 -notmatch '^[0-9A-Fa-f]{64}$' -or
+        if (-not (Test-BenchStagePaths $row $OutputFolder) -or
+            $row.ValidRun -ne 'True' -or $row.JavaCommandlineSha256 -notmatch '^[0-9A-Fa-f]{64}$' -or
             -not (Test-BenchIndexedHashes $row)) {return $false}
         $dir=[string]$row.MonitorFolder
         $summary=Join-Path $dir 'summary.json'
@@ -262,6 +278,7 @@ function Test-SavedRow($row, $ValidatedJustNow=$null,[hashtable]$Cache=$null) {
           $a.Failures -eq 0 -and
           $a.HeapGB -eq [int]$row.HeapGB -and
           $a.Profile -ceq $row.Profile -and $a.Workload -ceq $row.Workload -and
+          $a.RequestedSeconds -eq ($Minutes*60) -and
           $a.ActualSeconds -ge ($Minutes*60-1) -and $a.ActualSeconds -le ($Minutes*60+10) -and
           [string]::IsNullOrWhiteSpace([string]$a.Error) -and $a.ConsoleCommands -gt 0 -and
           $a.ConsoleCommands -eq $a.ExpectedConsoleCommands -and
@@ -325,6 +342,12 @@ try {
             throw 'The Minecraft version, server JAR, Java executable, harness, or test plan changed. Start a new all-in-one run; do not mix results.'
         }
     } else {
+        # Do not assign today's build and server identity to an existing matrix.
+        foreach($indexName in @('autoheap-matrix.csv','auto-fourphase-matrix.csv','local-irc-path.csv','chat-spike-matrix.csv')){
+            if(Test-Path -LiteralPath (Join-Path $OutputFolder $indexName)){
+                throw 'Saved Minecraft results lack autoheap-plan.json. Restore the original plan or start a separate run.'
+            }
+        }
         $pendingPlan=$planPath+'.'+[Guid]::NewGuid().ToString('N')+'.tmp'
         [IO.File]::WriteAllText($pendingPlan,($plan | ConvertTo-Json -Depth 9),(New-Object Text.UTF8Encoding($false)))
         [IO.File]::Move($pendingPlan,$planPath)
@@ -334,6 +357,9 @@ try {
     if (Test-Path -LiteralPath $csv -PathType Leaf) {
         foreach($r in @(Import-Csv -LiteralPath $csv)) {
             if ($existing.ContainsKey([string]$r.Key)) {throw ('Duplicate autoheap case in CSV: '+$r.Key)}
+            if($r.ValidRun -eq 'True' -and -not (Test-BenchStagePaths $r $OutputFolder)){
+                throw ('Saved evidence points outside its stage or case monitor folder for '+$r.Key+'. Use the original result paths or a fresh run.')
+            }
             $existing[[string]$r.Key]=$r
         }
     }
@@ -364,14 +390,17 @@ try {
         if ($existing.ContainsKey($key) -and (Test-SavedRow $existing[$key] $null $reportEvidenceCache)) {
             $script:results.Add($existing[$key]);Write-Host ('SKIP validated ['+$idx+'/'+$expectedCount+']: '+$key) -ForegroundColor DarkGreen;continue
         }
+        $freeBefore=Assert-BenchSpace $OutputFolder (Get-Item -LiteralPath $script:sourceJar).Length
         Write-Host ('AUTO MINECRAFT ['+$idx+'/'+$expectedCount+']: '+$key) -ForegroundColor Cyan
         $caseDir=Join-Path $OutputFolder ('case_'+$idx+'_'+[Guid]::NewGuid().ToString('N').Substring(0,6))
-        [void][IO.Directory]::CreateDirectory($caseDir)
+        # A name collision must never reopen a previous attempt.
+        [void](New-Item -Path $caseDir -ItemType Directory -ErrorAction Stop)
         $audit=Join-Path $caseDir 'audit.json';$ready=Join-Path $caseDir 'ready.json';$spawn=Join-Path $caseDir 'spawn.json';$go=Join-Path $caseDir 'go.flag'
         $pauseAfterCase=Join-Path $caseDir 'pause-after-case.flag'
         $data=Join-Path $caseDir 'data';[void][IO.Directory]::CreateDirectory($data)
         $monitor=Join-Path $caseDir 'monitor'
         $valid=$false;$reason='';$javaStamp='';$heapCommandHash='';$javaIdentity=$null;$runPid=0;$runStart=0
+        $storageFailure=$false
         $failureKind='Setup'
         try {
             # Remove only previously orphaned Java processes running this
@@ -415,7 +444,10 @@ try {
                         }
                     } catch { }
                 }
-                if ($running.HasExited) {throw 'Instrumented TwitchCraft exited before Minecraft was ready.'}
+                if ($running.HasExited) {
+                    Assert-BenchEvidenceExit $running.ExitCode $data
+                    throw 'Instrumented TwitchCraft exited before Minecraft was ready.'
+                }
                 Start-Sleep -Milliseconds 200
             }
             if (-not (Test-Path -LiteralPath $ready -PathType Leaf)) {throw 'Minecraft/player startup timed out after ten minutes.'}
@@ -427,10 +459,12 @@ try {
             $failureKind='Measurements'
             $consecutiveReadinessFailures=0
             & (Join-Path $root 'TwitchCraftBench.ps1') -Mode Attach -Exe $exe -TargetPid $runPid -JavaPid ([int]$r.JavaPid) -Minutes $Minutes -IntervalSeconds 1 -Scenario $key -PhaseMode $(if($FourPhase){'FourPhase'}else{'Fixed'}) -WorkloadSource Synthetic -NoReportOpen -StartSignalFile $go -FinishSignalFile $env:TCB_FINISH_FLAG -PauseAfterCaseFile $pauseAfterCase -OutputFolder $monitor
+            if ($LASTEXITCODE -eq 3) {throw [IO.IOException]::new("Monitor could not save $monitor.")}
             if ($LASTEXITCODE -ne 0) {throw 'Monitor failed.'}
             # Maximum profile allows 60 s graceful Java shutdown; leave room
             # for Java flushing and WPF closure before declaring failure.
             $running.WaitForExit(120000) | Out-Null
+            if($running.HasExited){Assert-BenchEvidenceExit $running.ExitCode $data}
             if (-not $running.HasExited -or $running.ExitCode -ne 0) {throw 'Instrumented application failed to close successfully.'}
             $validation=Test-BenchHeapEvidence $caseDir $monitor
             [IO.File]::WriteAllText((Join-Path $caseDir 'validation.json'),($validation | ConvertTo-Json -Depth 10))
@@ -449,6 +483,7 @@ try {
             $valid=$true
         } catch {
             $reason=$_.Exception.Message
+            $storageFailure=Test-BenchStorageError $_.Exception
             if($failureKind -eq 'Readiness'){
                 $consecutiveReadinessFailures++
                 if(Test-Path -LiteralPath $audit -PathType Leaf) {
@@ -470,7 +505,12 @@ try {
                 ValidRun='False';Reason=$reason;AppPid='';AppStartUtcTicks='';JavaStamp=$javaStamp;JavaCommandlineSha256='';
                 MonitorFolder=$monitor;AuditPath=$audit;EvidenceManifestSha256='';SummarySha256='';SamplesSha256='';AuditSha256=''})
         }
+        if($storageFailure){
+            Write-Warning "Paused after I/O failure in $caseDir. The previous index is unchanged."
+            exit 3
+        }
         Save-Checkpoint
+        Write-BenchSpaceChange $OutputFolder $freeBefore
         if(Test-Path -LiteralPath $pauseAfterCase -PathType Leaf){
             Write-Host ('Paused after saving '+$key+'. Results: '+$csv) -ForegroundColor Cyan
             exit 3
@@ -479,13 +519,17 @@ try {
             throw ('Paused after '+$failureKind+' failure in '+$key+'. '+$reason+' Completed cases are saved.')
         }
     }
-    & (Join-Path $root 'Report-Performance.ps1') -Folder $OutputFolder -ValidatedEvidenceCache $reportEvidenceCache
+    # Full runs generate these reports again after visiting the entire stage.
+    if(-not ($DeferStageReport -and $OnlyCase)){
+        & (Join-Path $root 'Report-Performance.ps1') -Folder $OutputFolder -ValidatedEvidenceCache $reportEvidenceCache
+    }
     $passed=@($script:results | Where-Object {$_.ValidRun -eq 'True'}).Count
     Write-Host ('AUTOMATED MINECRAFT RUNS: '+$passed+'/'+$expectedCount+' valid. Results: '+$csv) -ForegroundColor $(if($passed -eq $expectedCount){'Green'}else{'Yellow'})
     if ($passed -ne $expectedCount) {exit 2}
     exit 0
 } catch {
     Write-Host ('AUTOHEAP ERROR: '+$_.Exception.Message) -ForegroundColor Red
+    if(Test-BenchStorageError $_.Exception){exit 3}
     exit 1
 } finally {
     if ($null -ne $running) {Assert-OwnedProcessExit $runPid $runStart; $running.Dispose()}

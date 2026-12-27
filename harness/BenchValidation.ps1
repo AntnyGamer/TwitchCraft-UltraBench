@@ -43,6 +43,75 @@ function Exit-BenchMachineLock([Threading.Mutex]$Mutex) {
     if($null -eq $Mutex){return}
     try {$Mutex.ReleaseMutex()} finally {$Mutex.Dispose()}
 }
+# Query the destination itself, including UNC paths and mounted volumes. Avoid
+# filesystem scans or new I/O probes inside a timed measurement.
+function Get-BenchFreeBytes([string]$Folder) {
+    $path=[IO.Path]::GetFullPath($Folder)
+    while(-not [IO.Directory]::Exists($path)){
+        $path=[IO.Path]::GetDirectoryName($path)
+        if(-not $path){throw 'No accessible results volume.'}
+    }
+    if([IO.Path]::DirectorySeparatorChar -ne '\'){
+        return [IO.DriveInfo]::new($path).AvailableFreeSpace
+    }
+    if(-not ('TCB.VolumeSpace' -as [type])){
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+namespace TCB {
+    public static class VolumeSpace {
+        [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+        private static extern bool GetDiskFreeSpaceEx(string path, out long available, IntPtr total, IntPtr free);
+        public static long Available(string path) {
+            long available;
+            if(!GetDiskFreeSpaceEx(path, out available, IntPtr.Zero, IntPtr.Zero))
+                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+            return available;
+        }
+    }
+}
+'@
+    }
+    return [TCB.VolumeSpace]::Available($path.TrimEnd('\')+'\')
+}
+function Assert-BenchSpace([string]$Folder,[long]$ExtraBytes=0) {
+    $reserve=2048
+    if($env:TCB_MIN_FREE_MIB -and (-not [int]::TryParse($env:TCB_MIN_FREE_MIB,[ref]$reserve) -or $reserve -lt 1)){
+        throw 'TCB_MIN_FREE_MIB must be a positive integer in MiB.'
+    }
+    $required=([long]$reserve * 1MB)+$ExtraBytes
+    try {$available=Get-BenchFreeBytes $Folder}
+    catch {throw [IO.IOException]::new("Cannot check space for $Folder. "+$_.Exception.Message,$_.Exception)}
+    if($available -lt $required){
+        throw [IO.IOException]::new("Low space in $Folder. Available $available bytes, required $required bytes including $reserve MiB reserve. Free space and resume.")
+    }
+    return $available
+}
+function Write-BenchSpaceChange([string]$Folder,[long]$Before) {
+    try {
+        $now=Get-BenchFreeBytes $Folder
+        Write-Host ("Results volume free bytes before $Before, after $now, net used "+($Before-$now)+'.')
+    } catch {Write-Warning ('Could not record free space after checkpoint. '+$_.Exception.Message)}
+}
+function Test-BenchStorageError([Exception]$Failure) {
+    while($null -ne $Failure){
+        # Include wrapped disk-full and disk-quota errors from PowerShell.
+        if($Failure -is [IO.IOException] -or $Failure -is [UnauthorizedAccessException] -or
+            ($Failure.HResult -band 65535) -in @(39,112,1295)){return $true}
+        $Failure=$Failure.InnerException
+    }
+    return $false
+}
+function Assert-BenchEvidenceExit([int]$Code,[string]$DataFolder) {
+    if($Code -ne 74){return}
+    $detail=Join-Path $DataFolder 'evidence-error.txt'
+    $message="Evidence write failed in $DataFolder (exit 74). Check free space and write access."
+    if([IO.File]::Exists($detail)){
+        try {$message+=' '+[IO.File]::ReadAllText($detail)} catch {}
+    }
+    throw [IO.IOException]::new($message)
+}
+
 function Publish-BenchCheckpoint([string]$Temporary,[string]$Destination) {
     if([IO.File]::Exists($Destination)){
         [IO.File]::Replace($Temporary,$Destination,[NullString]::Value)
@@ -438,6 +507,18 @@ function Test-BenchDistributionEqual($Claim,$Values) {
     }
     return $true
 }
+# A saved case must point to its own audit and monitor in this stage.
+function Test-BenchStagePaths($Row,[string]$Stage) {
+    try {
+        $casePath=[IO.Path]::GetDirectoryName([IO.Path]::GetFullPath([string]$Row.AuditPath))
+        $parent=[IO.Path]::GetDirectoryName($casePath)
+        $stagePath=[IO.Path]::GetFullPath($Stage).TrimEnd([char[]]@('/','\'))
+        $comparison=if([IO.Path]::DirectorySeparatorChar -eq '\'){[StringComparison]::OrdinalIgnoreCase}else{[StringComparison]::Ordinal}
+        return ([string]::Equals($parent,$stagePath,$comparison) -and
+            [string]::Equals([IO.Path]::GetFullPath([string]$Row.AuditPath),(Join-Path $casePath 'audit.json'),$comparison) -and
+            [string]::Equals([IO.Path]::GetFullPath([string]$Row.MonitorFolder),(Join-Path $casePath 'monitor'),$comparison))
+    } catch {return $false}
+}
 function Test-BenchIndexedHashes($Row) {
     try {
         foreach($part in @(@{Name='summary.json';Hash='SummarySha256';Path=(Join-Path $Row.MonitorFolder 'summary.json')},@{Name='samples.csv';Hash='SamplesSha256';Path=(Join-Path $Row.MonitorFolder 'samples.csv')},@{Name='audit.json';Hash='AuditSha256';Path=$Row.AuditPath})){
@@ -447,6 +528,17 @@ function Test-BenchIndexedHashes($Row) {
         if(-not (Test-BenchEvidenceManifest (Split-Path -Parent $Row.AuditPath) ([string]$Row.EvidenceManifestSha256))){return $false}
         $audit=Get-Content -Encoding UTF8 -LiteralPath $Row.AuditPath -Raw | ConvertFrom-Json
         $summary=Get-Content -Encoding UTF8 -LiteralPath (Join-Path $Row.MonitorFolder 'summary.json') -Raw | ConvertFrom-Json
+        # Check index-only fields even on a report cache hit.
+        if($audit.SchemaVersion -eq 5){
+            if([IO.Path]::GetFileName([string]$Row.AuditPath) -cne 'audit.json'){return $false}
+            $tree=Get-Content -Encoding UTF8 -LiteralPath (Join-Path (Split-Path -Parent $Row.AuditPath) 'java-process-tree.json') -Raw | ConvertFrom-Json
+            $command=[string]$tree[0].CommandLine
+            if([string]::IsNullOrWhiteSpace($command)){return $false}
+            $hasher=[Security.Cryptography.SHA256]::Create()
+            try {$cmdHash=([BitConverter]::ToString($hasher.ComputeHash([Text.Encoding]::UTF8.GetBytes($command)))).Replace('-','')}
+            finally {$hasher.Dispose()}
+            if([string]$Row.JavaCommandlineSha256 -ine $cmdHash){return $false}
+        }
         $minutes=([double]$audit.RequestedSeconds)/60.0
         # Also enforce the original autoheap runner's monitor completeness rules.
         # Reporters and comparisons must not accept a row that the runner would
@@ -737,6 +829,10 @@ function Test-BenchHeapEvidence([string]$CaseDir,[string]$MonitorDir) {
             $a.MissedDeadlines -eq 0 -and $a.MissedChatDeadlines -eq 0)
         if(-not $delivered){$issues.Add('Workload scheduling/write/chat count, interval or deadline check failed.')}
         Assert-BenchHeartbeatEvidence $beats $allOps
+        $boundary=$allOps | Where-Object {$_.Kind -ceq 'Boundary'}
+        if((Get-BenchFiniteNumber $boundary.AckMs 'boundary acknowledgment') -lt $duration*1000){
+            throw 'The final game-time boundary precedes the end of the workload.'
+        }
         $tickRates=New-Object 'System.Collections.Generic.List[double]';$tickGaps=0
         foreach($beat in $beats){
             $at=Get-BenchFiniteNumber $beat.AtMs 'heartbeat acknowledgment time'
@@ -783,7 +879,8 @@ function Test-BenchHeapEvidence([string]$CaseDir,[string]$MonitorDir) {
             $effective.Count -eq 2 -and $effective['view-distance'] -ge 1 -and $effective['view-distance'] -le 32 -and
             $effective['simulation-distance'] -ge 1 -and $effective['simulation-distance'] -le 32 -and
             $a.EffectiveViewDistance -eq $effective['view-distance'] -and $a.EffectiveSimulationDistance -eq $effective['simulation-distance'])
-        $configuration=($configProof -and $a.StartupPropertiesVerified -eq $true -and $heapValid -and $identity.Pid -eq $a.JavaPid -and
+        $configuration=($identity.SchemaVersion -eq 1 -and $identity.Nonce -ceq $a.PlayerNonce -and
+            $configProof -and $a.StartupPropertiesVerified -eq $true -and $heapValid -and $identity.Pid -eq $a.JavaPid -and
             @($identity.InputArguments) -ccontains '-Xms2G' -and @($identity.InputArguments) -ccontains ('-Xmx'+$a.HeapGB+'G') -and
             $null -ne $a.EffectiveViewDistance -and $null -ne $a.EffectiveSimulationDistance -and
             $tree.Count -ge 2 -and $tree[0].Pid -eq $a.JavaPid -and $tree[0].StartUtcTicks -eq $a.JavaStartUtcTicks -and
@@ -799,6 +896,7 @@ function Test-BenchHeapEvidence([string]$CaseDir,[string]$MonitorDir) {
             $monoMs=([double]$samples[$i].MonotonicNs-$samples[$i-1].MonotonicNs)/1e6
             $wallMs=[double]$samples[$i].EpochMs-$samples[$i-1].EpochMs
             if($monoMs -le 0 -or $monoMs -gt 2500){throw 'In-JVM monotonic telemetry gap exceeded 2.5 seconds or regressed.'}
+            if($samples[$i].JfrFlushes -lt $samples[$i-1].JfrFlushes){throw 'Cumulative JFR flush count regressed.'}
             if($samples[$i].ProcessCpuNs -lt $samples[$i-1].ProcessCpuNs -or $samples[$i].GcCount -lt $samples[$i-1].GcCount -or $samples[$i].GcCollectionMs -lt $samples[$i-1].GcCollectionMs){throw 'Cumulative JVM CPU/GC counters regressed.'}
             if([Math]::Abs($wallMs-$monoMs) -gt 500){throw 'Wall clock changed during measurement; event/window alignment is unreliable.'}
             $wallSpanMs=[double]$samples[$i].EpochMs-$jFirst.EpochMs
@@ -855,14 +953,20 @@ function Test-BenchHeapEvidence([string]$CaseDir,[string]$MonitorDir) {
                 $sample.AppPid -ne $s.AppProcessId -or $elapsed -lt -.05 -or $elapsed -gt $duration+.5 -or $cpu -lt 0){throw 'Windows sample identity/window is inconsistent.'}
             if([Math]::Abs((Get-BenchFiniteNumber $sample.ElapsedS 'monitor elapsed time')-$elapsed) -gt .5){throw 'Monitor elapsed time disagrees with CPU timestamp.'}
             if($null -ne $previousTime -and ($time -le $previousTime -or ($time-$previousTime)/$frequency -gt 2.5 -or $cpu -lt $previousCpu)){throw 'Windows CPU samples regressed, duplicated or contain a coverage gap.'}
-            foreach($memory in @('JavaPrivateMB','JavaWorkingMB')){if((Get-BenchFiniteNumber $sample.$memory $memory) -lt 0){throw 'Negative process memory.'}}
+            foreach($field in @('JavaPrivate','JavaWorking')){
+                $bytes=Get-BenchFiniteNumber $sample.($field+'Bytes') ($field+'Bytes')
+                $mib=Get-BenchFiniteNumber $sample.($field+'MB') ($field+'MB')
+                if($bytes -le 0 -or $bytes -ne [Math]::Floor($bytes) -or [Math]::Abs($bytes/1MB-$mib) -gt .000001){
+                    throw 'Java memory differs from its raw byte counter.'
+                }
+            }
             $previousTime=$time;$previousCpu=$cpu
         }
         $osSpan=([double]$osValid[-1].JavaCpuReadMonotonicTicks-[double]$osValid[0].JavaCpuReadMonotonicTicks)/[Diagnostics.Stopwatch]::Frequency
         if($osSpan -lt $duration*.9){throw 'Windows CPU time span covers less than 90 percent of the requested interval.'}
         $osCpu=([double]$osValid[-1].JavaCpuTimeTicks-[double]$osValid[0].JavaCpuTimeTicks)/1e7/$osSpan*100
-        $private=Get-BenchDistribution ($osValid | ForEach-Object {[double]$_.JavaPrivateMB})
-        $resident=Get-BenchDistribution ($osValid | ForEach-Object {[double]$_.JavaWorkingMB})
+        $private=Get-BenchDistribution ($osValid | ForEach-Object {[double]$_.JavaPrivateBytes/1MB})
+        $resident=Get-BenchDistribution ($osValid | ForEach-Object {[double]$_.JavaWorkingBytes/1MB})
         $committed=Get-BenchDistribution ($samples | ForEach-Object {$_.HeapCommittedBytes/1MB})
         if(-not $heapValid -or $resident.Mean -lt 64 -or $private.Mean -lt [Math]::Max(128.0,$committed.Mean*.5)) {throw 'Implausible Windows Java memory counters relative to the independently measured heap.'}
         if($jCpu -lt 0 -or $osCpu -lt 0 -or [Math]::Abs($jCpu-$osCpu) -gt [Math]::Max(3.0,.15*$jCpu)) {throw 'Windows CPU counters disagree with the JVM OS MXBean CPU clock.'}

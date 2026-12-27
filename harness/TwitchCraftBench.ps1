@@ -394,6 +394,7 @@ function Monitor-App([int]$RootPid, [int]$RunMinutes, [double]$Interval, [bool]$
         throw 'Duration/interval would generate over 25,000 in-memory samples. Increase the sampling interval or shorten the test.'
     }
     $folder = New-RunFolder 'monitor'
+    if($WorkloadSource -ne 'Synthetic' -and -not $OwnLaunch){[void](Assert-BenchSpace $folder)}
     Write-Info "Output: $folder"
     if ($WorkloadSource -ne 'Synthetic') { Write-Warn 'This monitor does not generate load. Use actual TwitchCraft gameplay/commands during Normal and Peak phases.' }
     if ($WorkloadSource -ne 'Synthetic') { Write-Warn 'Make a BACKUP of your Minecraft world before aggressive command testing.' }
@@ -464,17 +465,21 @@ function Monitor-App([int]$RootPid, [int]$RunMinutes, [double]$Interval, [bool]$
         if ($null -eq $app) {
             $check=Get-ProcessById $RootPid
             $currentStart=Get-ProcessStartTicks $RootPid
-            if ($null -eq $check -or ($rootStartTicks -gt 0 -and $currentStart -ne $rootStartTicks)) {
-                $reason='TwitchCraft exited or was replaced by another process'
-            } else {
+            $sameProcess=($null -ne $check -and $rootStartTicks -gt 0 -and $currentStart -eq $rootStartTicks)
+            if ($null -ne $check) { $check.Dispose() }
+            if ($sameProcess) {
                 $readFailures++
                 $events.Add((New-Event 'Missing sample' 'TwitchCraft metrics temporarily unavailable.' $elapsed))
+                # Skip the missed slot. A retry must not trigger a catch-up sample.
+                $now=$clock.Elapsed.TotalSeconds
+                do { $nextSample += $Interval } while ($nextSample -le $now)
+                if ($readFailures -lt 3 -and $nextSample -lt $lengthS) {
+                    Start-Sleep -Milliseconds ([int][Math]::Ceiling(($nextSample-$now)*1000))
+                    if ($clock.Elapsed.TotalSeconds -lt $lengthS) { continue }
+                }
                 $reason='Unable to read TwitchCraft process metrics'
-            }
-            if ($null -ne $check) { $check.Dispose() }
-            if ($readFailures -lt 3 -and $currentStart -eq $rootStartTicks) {
-                Start-Sleep -Milliseconds ([int][Math]::Ceiling($Interval*1000))
-                continue
+            } else {
+                $reason='TwitchCraft exited or could not be identified'
             }
             $events.Add((New-Event 'Exit/metrics error' $reason $elapsed))
             break
@@ -654,7 +659,7 @@ function Monitor-App([int]$RootPid, [int]$RunMinutes, [double]$Interval, [bool]$
         Phases=$phases.ToArray(); Warnings=$warnings
     }
     Write-Outputs $folder $summary $list $events.ToArray() $null
-    Write-Info "Done: $reason. Report: $(Join-Path $folder 'report.html')"
+    Write-Info "Done: $reason. Results: $folder"
     Show-Report (Join-Path $folder 'report.html')
 }
 function Start-TrackedApp([string]$File) {
@@ -667,6 +672,7 @@ function Start-MonitorLauncher([string]$File) {
         throw 'TwitchCraft is already running. Choose Attach instead, or close it manually before Launch.'
     }
     $File=Resolve-Exe $File
+    [void](Assert-BenchSpace $(if($OutputFolder){$OutputFolder}else{$script:OutRoot}))
     $pidValue=Start-TrackedApp $File
     Write-Info "Launched TwitchCraft PID $pidValue. Start its server and perform real actions during the phases."
     Monitor-App $pidValue $Minutes $IntervalSeconds $true $File
@@ -711,6 +717,7 @@ function Run-Startup([string]$File, [int]$Count) {
     $startUtc=[DateTime]::UtcNow
     $completion='Completed'
     for ($index=0; $index -le $Count; $index++) {
+        [void](Assert-BenchSpace $folder)
         $warmup=$index -eq 0
         $label= $(if ($warmup) {'warm-up'} else {"run $index/$Count"})
         Write-Info "Starting $label ..."
@@ -801,6 +808,8 @@ function Write-Outputs([string]$Folder,$Summary,$Samples,$Events,$Startups) {
     if ($Samples.Count -gt 0) { Export-BenchCsvInvariant $Samples (Join-Path $Folder 'samples.csv') }
     if ($Startups -and $Startups.Count -gt 0) { Export-BenchCsvInvariant $Startups (Join-Path $Folder 'startups.csv') }
     if ($Events.Count -gt 0) { Export-BenchCsvInvariant $Events (Join-Path $Folder 'events.csv') }
+    # Batch users can opt out of duplicating raw samples inside an HTML document.
+    if($NoReportOpen -and $WorkloadSource -eq 'Synthetic' -and $env:TCB_SKIP_CASE_HTML -eq '1'){return}
     $data=[pscustomobject]@{Summary=$Summary;Samples=$Samples;Events=$Events;Startups=$Startups}
     Write-ReportHtml (Join-Path $Folder 'report.html') $data
 }
@@ -1044,6 +1053,7 @@ try {
     }
 } catch {
     Write-Warn ('Benchmark error: ' + $_.Exception.Message)
+    if(Test-BenchStorageError $_.Exception){exit 3}
     exit 1
 }
 exit 0
