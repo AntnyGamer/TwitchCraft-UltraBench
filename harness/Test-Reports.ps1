@@ -8,6 +8,26 @@ if(Test-Path -LiteralPath $WorkFolder){throw 'Choose a new report regression fol
 . (Join-Path $PSScriptRoot 'BenchValidation.ps1')
 $assertions=0
 function Assert([bool]$Pass,[string]$Message){if(-not $Pass){throw ('REPORT TEST FAILED: '+$Message)};$script:assertions++}
+# Exercise the actual volume API and deterministic capacity boundaries without
+# filling the host. Scope the simulated free-space reader to this block.
+Assert ((Get-BenchFreeBytes $WorkFolder) -gt 0) 'could not read results volume'
+$oldReserve=$env:TCB_MIN_FREE_MIB
+try {
+    $env:TCB_MIN_FREE_MIB='128'
+    & {
+        function Get-BenchFreeBytes([string]$Folder){return 129MB}
+        Assert ((Assert-BenchSpace $WorkFolder 1MB) -eq 129MB) 'exact space boundary rejected'
+        $paused=$false
+        try {[void](Assert-BenchSpace $WorkFolder (1MB+1))}
+        catch {$paused=(Test-BenchStorageError $_.Exception) -and $_.Exception.Message.Contains('Low space')}
+        Assert $paused 'insufficient capacity did not request a pause'
+    }
+} finally {$env:TCB_MIN_FREE_MIB=$oldReserve}
+$paused=$false
+try {Assert-BenchEvidenceExit 74 $WorkFolder} catch {$paused=Test-BenchStorageError $_.Exception}
+Assert $paused 'missing diagnostics prevented an evidence write pause'
+Assert (-not (Test-BenchStorageError ([Exception]::new('workload failed')))) 'ordinary failure misclassified as disk failure'
+
 $beats=@(@{AtMs=50;GameTick=100},@{AtMs=1550;GameTick=115},@{AtMs=2050;GameTick=125})
 Assert ((Get-BenchMeanTps $beats) -eq 12.5) 'Uneven 1.5s and 0.5s intervals must be weighted by elapsed time'
 Assert ($null -eq (Get-BenchMeanTps @($beats[0]))) 'One heartbeat cannot establish TPS'

@@ -131,9 +131,10 @@ internal sealed class BenchPlayers : IAsyncDisposable
             if(reader!=null) try {await reader.WaitAsync(TimeSpan.FromSeconds(3));} catch(Exception ex) { failure ??= "Player event drain: "+ex; }
             if(errors!=null) try {await errors.WaitAsync(TimeSpan.FromSeconds(3));} catch(Exception ex) { failure ??= "Player error drain: "+ex; }
             Graceful=exitedCleanly && failure==null;
-            BenchStats.AtomicJson(Path.Combine(folder,"player-samples.json"),samples.ToArray());
-            BenchStats.AtomicJson(Path.Combine(folder,"player-summary.json"),new {SchemaVersion=1,Count,Nonce=nonce,Graceful,Error=failure});
-            process.Dispose();
+            try {
+                BenchStats.AtomicJson(Path.Combine(folder,"player-samples.json"),samples.ToArray(),compact:true);
+                BenchStats.AtomicJson(Path.Combine(folder,"player-summary.json"),new {SchemaVersion=1,Count,Nonce=nonce,Graceful,Error=failure});
+            } finally { process.Dispose(); }
         }
     }
 }

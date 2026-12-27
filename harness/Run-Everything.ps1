@@ -182,9 +182,8 @@ function Assert-UnattendedMinecraftPreflight {
     if (-not (Test-Path -LiteralPath $jar -PathType Leaf)) {
         throw 'Unattended Minecraft preflight: the configured server JAR cannot be found.'
     }
-    $availableBytes=([IO.DriveInfo]::new([IO.Path]::GetPathRoot($folder))).AvailableFreeSpace
     $jarBytes=(Get-Item -LiteralPath $jar).Length
-    if($availableBytes -lt $jarBytes){throw 'Results volume has insufficient free space for one disposable server JAR.'}
+    $availableBytes=Assert-BenchSpace $folder $jarBytes
     Write-Host ('Results volume free space: {0:N1} GiB.' -f ($availableBytes/1GB))
     # Advisory only. World growth, tool output and a dynamically sized pagefile
     # vary. The early maximum case tests whether this machine actually keeps up.
@@ -473,7 +472,7 @@ function Stop-IfBenchPaused([int]$ExitCode,[string]$Stage){
     if($ExitCode -eq 3){
         $state.RunStatus='paused'
         Set-Stage $Stage 'paused'
-        Write-Host 'Pause requested. Completed cases are saved.' -ForegroundColor Cyan
+        Write-Host 'Run paused. Resume from the last saved checkpoint.' -ForegroundColor Cyan
         exit 3
     }
 }
@@ -675,6 +674,7 @@ try {
             if($preserveBuild){throw 'The isolated build folder is missing. The saved run needs its original build. Use -New for a new run.'}
             & (Join-Path $root 'Run-SyntheticBench.ps1') -Suite AllUnique -Minutes 2 -DiagnosticMinutes 1 -SoakMinutes 30 -Source $state.Source -OutputFolder $syntheticFolder -BuildOnly
         }
+        Stop-IfBenchPaused $LASTEXITCODE 'Preflight'
         if ($LASTEXITCODE -ne 0) {throw 'Early performance case: instrumented .NET build failed.'}
         if($needsStartupCheck){
             $smoke=Join-Path $folder ('startup-preflight_'+[Guid]::NewGuid().ToString('N').Substring(0,8))
@@ -683,6 +683,7 @@ try {
                 $env:TCB_DATA_DIR=Join-Path $folder 'startup-preflight-data'
                 [void][IO.Directory]::CreateDirectory($env:TCB_DATA_DIR)
                 & (Join-Path $root 'TwitchCraftBench.ps1') -Mode Startup -Exe (Join-Path $syntheticFolder 'app\TwitchCraft.exe') -Repeats 1 -NoReportOpen -OutputFolder $smoke
+                Stop-IfBenchPaused $LASTEXITCODE 'Preflight'
                 if($LASTEXITCODE -ne 0 -or -not (Test-StartupRows @(Import-Csv -LiteralPath (Join-Path $smoke 'startups.csv')) 1)){
                     throw ('Early app launch and close check failed. Evidence: '+$smoke)
                 }
@@ -691,12 +692,12 @@ try {
         $maxPlayers=($PlayerCounts | Measure-Object -Maximum).Maximum
         $earlyCases=@(('Normal_4GB_Low_rep1_P'+$PlayerCounts[0]),('Maximum_16GB_Heavy_rep1_P'+$maxPlayers))
         foreach($key in $earlyCases){
-            & (Join-Path $root 'Run-AutoHeap.ps1') @playerArgs -SyntheticFolder $syntheticFolder -OutputFolder (Join-Path $folder 'autoheap') -Minutes 2 -Repeats 3 -OnlyCase $key
+            & (Join-Path $root 'Run-AutoHeap.ps1') @playerArgs -SyntheticFolder $syntheticFolder -OutputFolder (Join-Path $folder 'autoheap') -Minutes 2 -Repeats 3 -OnlyCase $key -DeferStageReport:(-not $PreflightOnly)
             Stop-IfBenchPaused $LASTEXITCODE 'Preflight'
             if ($LASTEXITCODE -ne 0) {throw ('Early Minecraft case '+$key+' failed. The long suite is paused. Check the recorded case reason and evidence.')}
         }
         $spikeKey='ChatSpike_rep1_P'+$maxPlayers
-        & (Join-Path $root 'Run-AutoHeap.ps1') @playerArgs -SyntheticFolder $syntheticFolder -OutputFolder (Join-Path $folder 'auto-chat-spike') -Minutes 2 -Repeats 3 -ExtraMode ChatSpike -OnlyCase $spikeKey
+        & (Join-Path $root 'Run-AutoHeap.ps1') @playerArgs -SyntheticFolder $syntheticFolder -OutputFolder (Join-Path $folder 'auto-chat-spike') -Minutes 2 -Repeats 3 -ExtraMode ChatSpike -OnlyCase $spikeKey -DeferStageReport:(-not $PreflightOnly)
         Stop-IfBenchPaused $LASTEXITCODE 'Preflight'
         if ($LASTEXITCODE -ne 0) {throw ('Early local IRC chat-spike case '+$spikeKey+' failed. The long suite is paused. Check the recorded case reason and evidence.')}
         Set-Stage 'Preflight' 'done'
@@ -792,6 +793,7 @@ try {
         [void][IO.Directory]::CreateDirectory($env:TCB_DATA_DIR)
         $startupFolder=Join-Path $folder ('startup_'+[Guid]::NewGuid().ToString('N').Substring(0,8))
         & (Join-Path $root 'TwitchCraftBench.ps1') -Mode Startup -Exe (Join-Path $folder 'synthetic\app\TwitchCraft.exe') -Repeats 7 -NoReportOpen -OutputFolder $startupFolder
+        Stop-IfBenchPaused $LASTEXITCODE 'Startup'
         if ($LASTEXITCODE -ne 0) {throw 'Startup benchmark returned an error.'}
         $ss=Get-Content -Encoding UTF8 -LiteralPath (Join-Path $startupFolder 'summary.json') -Raw | ConvertFrom-Json
         $startupRows=@(Import-Csv -LiteralPath (Join-Path $startupFolder 'startups.csv'))
@@ -905,6 +907,7 @@ try {
         Set-Stage 'FourPhase' 'running'
         $fourFolder=Join-Path $folder ('fourphase_'+[Guid]::NewGuid().ToString('N').Substring(0,8))
         & (Join-Path $root 'TwitchCraftBench.ps1') -Mode Attach -TargetPid $livePid -JavaPid $liveJavaPid -Exe $actualPath -Minutes 20 -IntervalSeconds 1 -PhaseMode FourPhase -WorkloadSource Manual -Scenario 'ALL_UNIQUE_FOUR_PHASE_REAL' -NoReportOpen -OutputFolder $fourFolder
+        Stop-IfBenchPaused $LASTEXITCODE 'FourPhase'
         if ($LASTEXITCODE -ne 0) {throw 'Four-phase benchmark returned an error.'}
         Require-Complete-Monitor $fourFolder
         $liveSummary=Get-Content -Encoding UTF8 -LiteralPath (Join-Path $fourFolder 'summary.json') -Raw | ConvertFrom-Json
@@ -927,6 +930,7 @@ try {
         Write-Host "`nGUIDED 96-CELL MATRIX: manually change settings/world/traffic for each run." -ForegroundColor Cyan
         Write-Host 'Type Q at any cell to stop safely. Restart this one .cmd to resume without repeating completed cells.'
         & (Join-Path $root 'Run-Guided96.ps1') -Repeats 2 -Minutes 2 -ResumeFolder $guidedFolder
+        Stop-IfBenchPaused $LASTEXITCODE 'Guided'
         if ($LASTEXITCODE -ne 0) {throw 'Guided 96-run matrix returned an error.'}
         $csv=Join-Path $guidedFolder 'guided-matrix.csv'
         $valid=0
@@ -945,16 +949,18 @@ try {
     Write-Host ('Master summary: '+(Join-Path $folder 'ALL-RESULTS-SUMMARY.md'))
     exit 0
 } catch {
+    $failure=$_.Exception
     if($stateFile -and $null -ne $state -and $state.PSObject.Properties['RunStatus']) {
         $state.RunStatus='paused'
         try {Save-State;Write-MasterSummary} catch {Write-Warning ('Could not update run status: '+$_.Exception.Message)}
     }
-    Write-Host ('EVERYTHING halted: '+$_.Exception.Message) -ForegroundColor Yellow
+    Write-Host ('EVERYTHING halted: '+$failure.Message) -ForegroundColor Yellow
     if($env:TCB_LAUNCHER_DIRECTORY){
         Write-Host 'Reopen TwitchCraft-UltraBench.exe and choose the same benchmark to resume.'
     } else {
         Write-Host 'Run START-EVERYTHING.cmd again to resume.'
     }
+    if(Test-BenchStorageError $failure){exit 3}
     exit 1
 } finally {
     $env:TCB_SYNTHETIC=$null

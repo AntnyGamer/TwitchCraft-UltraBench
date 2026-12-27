@@ -11,6 +11,12 @@ Set-StrictMode -Version 2
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $MyInvocation.MyCommand.Path
 $outRoot=Join-Path $root 'Results'
+function Save-GuidedMatrix($Records,[string]$Path) {
+    $pending=$Path+'.tmp'
+    Export-BenchCsvInvariant $Records $pending
+    Publish-BenchCheckpoint $pending $Path
+}
+$guidedLock=$null
 try {
     if ($ResumeFolder) {
         if (-not (Test-Path -LiteralPath $ResumeFolder -PathType Container)) { throw 'ResumeFolder not found.' }
@@ -19,6 +25,7 @@ try {
         $folder=Join-Path $outRoot ('guided96_'+(Get-Date -Format 'yyyyMMdd_HHmmss')+'_'+[Guid]::NewGuid().ToString('N').Substring(0,6))
         New-Item -Path $folder -ItemType Directory -Force | Out-Null
     }
+    $guidedLock=Enter-BenchRunLock (Join-Path $folder 'guided-running.lock') 'Cannot acquire exclusive access to this guided run.'
     $csv=Join-Path $folder 'guided-matrix.csv'
     $planFile=Join-Path $folder 'guided-plan.json'
     $heapLevels=@(2,4,8,16)
@@ -43,7 +50,7 @@ try {
             }
             $tempPlan=$planFile+'.tmp'
             [IO.File]::WriteAllText($tempPlan,($upgrade | ConvertTo-Json -Depth 4),(New-Object Text.UTF8Encoding($false)))
-            Move-Item -LiteralPath $tempPlan -Destination $planFile -Force
+            Publish-BenchCheckpoint $tempPlan $planFile
             Write-Host 'Extended existing guided 4/8/16 GB plan to include 2 GB; retaining saved results.' -ForegroundColor Cyan
         } elseif ([int]$plan.SchemaVersion -ne 2 -or ($plan.HeapGB -join ',') -cne '2,4,8,16') {
             throw 'Saved guided plan does not match the required 2/4/8/16 GB matrix; refusing to mix incompatible results.'
@@ -56,7 +63,8 @@ try {
             SchemaVersion=2; Minutes=$Minutes; Repeats=$Repeats;
             HeapGB=$heapLevels; CreatedUtc=[DateTime]::UtcNow.ToString('o')
         }
-        [IO.File]::WriteAllText($planFile,($newPlan | ConvertTo-Json -Depth 4),(New-Object Text.UTF8Encoding($false)))
+        [IO.File]::WriteAllText($planFile+'.tmp',($newPlan | ConvertTo-Json -Depth 4),(New-Object Text.UTF8Encoding($false)))
+        Publish-BenchCheckpoint ($planFile+'.tmp') $planFile
     }
     $rows=New-Object 'System.Collections.Generic.List[object]'
     if (Test-Path -LiteralPath $csv) {
@@ -125,7 +133,7 @@ try {
     if ($changedSavedRecords) {
         # Persist invalidated records before any new measurement. Never
         # count a damaged saved record as completed on a later resume.
-        Export-BenchCsvInvariant $rows $csv
+        Save-GuidedMatrix $rows $csv
     }
     $total=$profiles.Count*$ram.Count*$workloads.Count*$Repeats
     $idx=0
@@ -146,6 +154,7 @@ try {
             if ($a -match '^(q|quit)$') { Write-Host ('Saved '+$rows.Count+' completed runs in '+$csv); exit 0 }
             if ($a -match '^(s|skip)$') {continue}
             if ($a -cne 'READY') { Write-Host 'Skipped: confirmation must be READY.';continue }
+            $freeBefore=Assert-BenchSpace $folder
             $candidates=@(Get-Process -Name TwitchCraft -ErrorAction SilentlyContinue)
             if ($candidates.Count -ne 1) { Write-Warning 'Exactly one TwitchCraft process must be running.';continue }
             $p=$candidates[0]
@@ -198,9 +207,10 @@ try {
             $stampRecord=[pscustomobject]@{LastProcessStamp=$stamp;LastCell=$key;UpdatedUtc=[DateTime]::UtcNow.ToString('o')}
             $stampTmp=$sessionPath+'.tmp'
             [IO.File]::WriteAllText($stampTmp,($stampRecord | ConvertTo-Json), (New-Object Text.UTF8Encoding($false)))
-            Move-Item -LiteralPath $stampTmp -Destination $sessionPath -Force
+            Publish-BenchCheckpoint $stampTmp $sessionPath
             $monitorFolder=Join-Path $folder ('monitor_'+$key+'_'+[Guid]::NewGuid().ToString('N').Substring(0,8))
             & (Join-Path $root 'TwitchCraftBench.ps1') -Mode Attach -TargetPid $p.Id -JavaPid $javaPid -Exe $resolvedExe -Minutes $Minutes -IntervalSeconds 1 -Scenario $key -WorkloadSource Manual -PhaseMode Fixed -NoReportOpen -OutputFolder $monitorFolder
+            if ($LASTEXITCODE -eq 3) {exit 3}
             if ($LASTEXITCODE -ne 0) { Write-Warning 'Monitor exited with an error; cell not recorded.';continue }
             $sumPath=Join-Path $monitorFolder 'summary.json'
             if (-not (Test-Path -LiteralPath $sumPath)) {Write-Warning 'Missing summary: run not recorded.'; continue}
@@ -265,12 +275,18 @@ try {
             $validExisting[$key]=$true
             $usedStamps[$stamp]=$true
             if ($javaPid -gt 0) { $javaHeapByStamp[$javaStamp]=[string]$gb }
-            Export-BenchCsvInvariant $rows $csv
+            Save-GuidedMatrix $rows $csv
+            Write-BenchSpaceChange $folder $freeBefore
             Write-Host 'Saved run. Close and restart TwitchCraft for next cell.' -ForegroundColor Green
           }
         }
       }
     }
     Write-Host "Completed/stored $($validExisting.Count) of $total scenarios. Results: $csv" -ForegroundColor Cyan
-} catch {Write-Host ('Guided matrix error: '+$_.Exception.Message) -ForegroundColor Yellow;exit 1}
+} catch {
+    Write-Host ('Guided matrix error: '+$_.Exception.Message) -ForegroundColor Yellow
+    if(Test-BenchStorageError $_.Exception){exit 3}
+    exit 1
+}
+finally {if($null -ne $guidedLock){$guidedLock.Dispose()}}
 exit 0

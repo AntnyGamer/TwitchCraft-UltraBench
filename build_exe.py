@@ -16,7 +16,7 @@ ORIGINAL_SHA256 = "6fbff62599e22f373f9f12ae3dc6bb5d8c3d5683271db325ac6c3d4ebe12e
 ORIGINAL_PAYLOAD_SHA256 = "592E67E1D9FBD851AED4762DA138ABC415C63CC685D78AEA57074C27D7F01229"
 LAUNCHER_LENGTH = 18_944
 ORIGINAL_PAYLOAD_LENGTH = 29_248_412
-ADDED_FILES = {"Run-LogCases.ps1", "package-26.4.json", "package-26.4-lock.json"}
+ADDED_FILES = {"Measure-UltraBenchStorage.ps1", "Run-LogCases.ps1", "package-26.4.json", "package-26.4-lock.json"}
 
 
 def digest(data):

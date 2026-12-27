@@ -98,8 +98,14 @@ if($MatrixCsv){
     $definition=@($autoAst.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Test-SavedRow'},$true))[0]
     . ([scriptblock]::Create($definition.Extent.Text))
     $row=Import-Csv -LiteralPath $MatrixCsv | Where-Object {$_.ValidRun -eq 'True' -and $_.Workload -eq 'Low'} | Select-Object -First 1
+    $OutputFolder=Split-Path -Parent ([IO.Path]::GetFullPath($MatrixCsv))
+    $savedPlan=Get-Content -LiteralPath (Join-Path $OutputFolder 'autoheap-plan.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $script:version=$savedPlan.Source.Version
+    $script:playerRuntime=$savedPlan.Source.PlayerRuntime
+    $TwitchLogLines=Get-BenchConfigField $savedPlan.Source 'TwitchLogLines'
+    $RegisteredCommandSmoke=Get-BenchConfigField $savedPlan.Source 'RegisteredCommandSmoke'
     $a=Get-Content -LiteralPath $row.AuditPath -Raw | ConvertFrom-Json
-    $Minutes=[int]($a.RequestedSeconds/60);$PlayerCount=[int]$a.PlayerCount;$FourPhase=$false
+    $Minutes=[int]$savedPlan.Minutes;$PlayerCount=[int]$a.PlayerCount;$FourPhase=$false
     $verdict=Test-BenchHeapEvidence (Split-Path -Parent $row.AuditPath) $row.MonitorFolder
     Assert (Test-SavedRow $row $verdict) 'valid saved live row failed resume checks'
     $repeat=$row.Repeat;$row.Repeat='30'

@@ -41,7 +41,7 @@ function Save-SyntheticCheckpoint($Completed, $Previous, [string]$CsvFile, [stri
     $csvTemp=$CsvFile+'.tmp'
     $jsonTemp=$JsonFile+'.tmp'
     Export-BenchCsvInvariant ($checkpoint.ToArray()) $csvTemp
-    ConvertTo-Json -InputObject $checkpoint.ToArray() -Depth 8 | Set-Content -LiteralPath $jsonTemp -Encoding UTF8
+    ConvertTo-Json -InputObject $checkpoint.ToArray() -Depth 8 -Compress | Set-Content -LiteralPath $jsonTemp -Encoding UTF8
     Publish-BenchCheckpoint $csvTemp $CsvFile
     Publish-BenchCheckpoint $jsonTemp $JsonFile
 }
@@ -72,8 +72,8 @@ function Assert-SyntheticDestinationSafe([string]$Destination,[string]$OriginalS
     $dest=[IO.Path]::GetFullPath($Destination).TrimEnd([char[]]@('\','/'))
     $source=[IO.Path]::GetFullPath($OriginalSource).TrimEnd([char[]]@('\','/'))
     if ($dest.Equals($source,[StringComparison]::OrdinalIgnoreCase) -or
-        $dest.StartsWith($source+'\',[StringComparison]::OrdinalIgnoreCase) -or
-        $source.StartsWith($dest+'\',[StringComparison]::OrdinalIgnoreCase)) {
+        $dest.StartsWith($source+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase) -or
+        $source.StartsWith($dest+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) {
         throw 'Refusing synthetic build: benchmark destination overlaps the original TwitchCraft source.'
     }
     $part=[IO.Path]::GetFullPath($Destination)
@@ -269,6 +269,7 @@ try {
         throw 'Close your normal TwitchCraft first so the isolated build can be identified unambiguously.'
     }
     if ($needsBuild) {
+    [void](Assert-BenchSpace $folder)
     # Do not copy into pre-existing linked source or app trees, even if there
     # are no saved measurements and no cleanup was needed on this invocation.
     Assert-SyntheticDestinationSafe $working $Source -CheckChildren
@@ -476,6 +477,7 @@ try {
                 Write-Host ("SKIP already valid [$count/$total]: "+$profile+'/'+$windowState+'/'+$load+' r'+$repeat+' '+$caseMinutes+'m') -ForegroundColor DarkGreen
                 continue
             }
+            $freeBefore=Assert-BenchSpace $folder
             $name='synth_'+$profile+'_'+$windowState+'_'+$load+'_m'+$caseMinutes+'_r'+$repeat
             $auditPath=Join-Path $folder ($name+'.json')
             $readyFlag=Join-Path $folder ($name+'.ready')
@@ -508,13 +510,17 @@ try {
             # Wait for the app's explicit READY flag, not an arbitrary launch delay.
             $readyClock=[Diagnostics.Stopwatch]::StartNew()
             while (-not (Test-Path -LiteralPath $readyFlag -PathType Leaf) -and $readyClock.Elapsed.TotalSeconds -lt 120) {
-                if ($process.HasExited) { throw ('Instrumented TwitchCraft exited before ready: '+$name) }
+                if ($process.HasExited) {
+                    Assert-BenchEvidenceExit $process.ExitCode $isolatedData
+                    throw ('Instrumented TwitchCraft exited before ready: '+$name)
+                }
                 Start-Sleep -Milliseconds 100
             }
             if (-not (Test-Path -LiteralPath $readyFlag -PathType Leaf)) { throw ('Timed out waiting for instrumented TwitchCraft readiness: '+$name) }
             $runFolder=Join-Path $folder ('monitor_'+$count+'_'+[Guid]::NewGuid().ToString('N').Substring(0,8))
             $pauseAfterCase=Join-Path $isolatedData 'pause-after-case.flag'
             & (Join-Path $toolRoot 'TwitchCraftBench.ps1') -Mode Attach -TargetPid $process.Id -Exe $exe -Minutes $caseMinutes -IntervalSeconds 1 -Scenario $name -WorkloadSource Synthetic -PhaseMode Fixed -NoReportOpen -StartSignalFile $startFlag -FinishSignalFile $finishFlag -PauseAfterCaseFile $pauseAfterCase -OutputFolder $runFolder
+            if ($LASTEXITCODE -eq 3) {throw [IO.IOException]::new("Monitor could not save $runFolder.")}
             if ($LASTEXITCODE -ne 0) { throw ('Monitor failed for '+$name) }
             $summary=$null
             $sumPath=Join-Path $runFolder 'summary.json'
@@ -526,6 +532,8 @@ try {
                 Write-Warning 'Isolated app did not close gracefully. Leaving it running; stop the suite to investigate.'
                 throw 'Aborted matrix because instrumented TwitchCraft did not shut down.'
             }
+            Assert-BenchEvidenceExit $process.ExitCode $isolatedData
+            if($process.ExitCode -ne 0){throw ("Instrumented TwitchCraft exited with code "+$process.ExitCode)}
             $audit=$null
             if (Test-Path -LiteralPath $auditPath) { $audit=Get-Content -LiteralPath $auditPath -Raw | ConvertFrom-Json }
             $results.Add([pscustomobject]@{
@@ -628,6 +636,7 @@ try {
                     $audit.DiagnosticFailures+' failures; '+([double]$audit.DiagnosticOperationsPerSecond).ToString('G17',[Globalization.CultureInfo]::InvariantCulture)+' '+$(if($load -eq 'Queue'){'submission attempts/s (includes rejections)'}else{'ops/s'}))
             }
             Save-SyntheticCheckpoint $results $existingRows (Join-Path $folder 'synthetic-matrix.csv') (Join-Path $folder 'synthetic-matrix.json')
+            Write-BenchSpaceChange $folder $freeBefore
             $process.Dispose()
             $activeInstrumentedProcess=$null
             if(Test-Path -LiteralPath $pauseAfterCase -PathType Leaf){
@@ -648,6 +657,7 @@ try {
     if ($invalid -gt 0) { Write-Warning "$invalid/$($results.Count) cases FAILED validity checks. Review the matrix; do not compare those cases as successful runs."; exit 2 }
     exit 0
 } catch {
+    $storageFailure=Test-BenchStorageError $_.Exception
     Write-Host ('Source benchmark failed: '+$_.Exception.Message) -ForegroundColor Yellow
     # An interrupted monitor can leave the isolated app open. Request a
     # normal WPF close only; never forcibly terminate a process or hide failure.
@@ -663,6 +673,7 @@ try {
         } catch { Write-Warning 'Could not close the isolated test process; check Task Manager before resuming.' }
         finally { $activeInstrumentedProcess.Dispose() }
     }
+    if($storageFailure){exit 3}
     exit 1
 } finally {
     foreach($name in @('TCB_DATA_DIR','TCB_SYNTHETIC','TCB_PROFILE','TCB_WORKLOAD','TCB_WINDOW','TCB_SECONDS','TCB_AUDIT','TCB_READY_FLAG','TCB_START_FLAG','TCB_FINISH_FLAG')) {

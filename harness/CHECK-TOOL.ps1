@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $root 'Setup-Players.ps1')
 $required = @(
-    'Analyze-Matrix.ps1', 'BenchAutoHeap.cs.txt', 'BenchDiagnostics.cs.txt', 'BenchInjection.cs.txt', 'BenchUi.cs.txt',
+    'Analyze-Matrix.ps1', 'Measure-UltraBenchStorage.ps1', 'BenchAutoHeap.cs.txt', 'BenchDiagnostics.cs.txt', 'BenchInjection.cs.txt', 'BenchUi.cs.txt',
     'CHECK-TOOL.cmd', 'CHECK-TOOL.ps1', 'Compare-Matrices.ps1', 'PROFILE-GUIDE.md',
     'READ-ME-FIRST.txt', 'Run-AutoHeap.ps1', 'Run-Everything.ps1', 'Run-Guided96.ps1', 'Run-LogCases.ps1', 'Run-SyntheticBench.ps1',
     'START-BENCHMARK.cmd', 'START-COMPARE-MATRICES.cmd', 'START-EVERYTHING.cmd', 'START-MICRO.cmd',

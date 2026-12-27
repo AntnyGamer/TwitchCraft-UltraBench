@@ -229,6 +229,7 @@ public partial class TwitchCraft
                 else statisticsPersistenceVerified = false;
             }
             catch { statisticsPersistenceVerified = false; }
+            bool auditFailed = false;
             try
             {
                 if (!string.IsNullOrWhiteSpace(output))
@@ -275,9 +276,12 @@ public partial class TwitchCraft
                         Note = "Isolated API/microbenchmark; no Twitch connection or Minecraft gameplay. Microseconds reflect locally timed operations, not Twitch-to-Minecraft latency.",
                         Error = error
                     };
-                    File.WriteAllText(output, JsonSerializer.Serialize(record, new JsonSerializerOptions { WriteIndented = true }));
+                    BenchStats.AtomicJson(output, record);
                 }
-            } catch { }
+            } catch (Exception ex) {
+                auditFailed = true;
+                BenchStats.ReportEvidenceFailure(output, ex);
+            }
             // Close after both the audit and monitor's final sample. Keep the old
             // grace period if the monitor was stopped or cannot send its signal.
             if (string.IsNullOrWhiteSpace(finishFlag))
@@ -291,7 +295,10 @@ public partial class TwitchCraft
                     await Task.Delay(50);
             }
             // Close the isolated test copy normally. Do not force terminate it.
-            try { await Dispatcher.InvokeAsync(() => Close(), DispatcherPriority.Background); } catch { }
+            if (auditFailed)
+                await Dispatcher.InvokeAsync(() => Application.Current.Shutdown(BenchStats.EvidenceWriteExitCode), DispatcherPriority.Background);
+            else
+                try { await Dispatcher.InvokeAsync(() => Close(), DispatcherPriority.Background); } catch { }
         }
     }
 

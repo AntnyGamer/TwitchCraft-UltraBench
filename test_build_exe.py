@@ -6,9 +6,23 @@ import tempfile
 import unittest
 
 from build_exe import ADDED_FILES, digest, write_payload
+from prepare_player_runtime import compact_java_data
 
 
 class RuntimeRepackTests(unittest.TestCase):
+    def test_compaction_preserves_json_tokens_and_paths(self):
+        with tempfile.TemporaryDirectory() as folder:
+            modules = Path(folder)
+            pc = modules / "minecraft-data/minecraft-data/data/pc/26.4.1"
+            pc.mkdir(parents=True)
+            data = pc / "protocol.json"
+            data.write_bytes(rb'{ "text" : "a  b \" c \\ d", "x":1.00, "x": -0, "v": 1e+09 }' + b'\r\n')
+            before = data.stat().st_size
+            saved = compact_java_data(modules)
+            self.assertEqual(data.read_bytes(), rb'{"text":"a  b \" c \\ d","x":1.00,"x":-0,"v":1e+09}')
+            self.assertEqual(saved, before - data.stat().st_size)
+            self.assertEqual(compact_java_data(modules), 0)
+
     def test_replaces_modules_and_regenerates_both_manifests(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

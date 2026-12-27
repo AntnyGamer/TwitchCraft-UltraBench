@@ -79,7 +79,21 @@ using(var cancel=new CancellationTokenSource()) {
 }
 console.OnLine("Server empty for 1 seconds, pausing");
 Check(console.PauseLines==1,"pause detection");
-Console.WriteLine($"{assertions} C# scheduler/ack assertions passed.");
+string outputDir = Path.Combine(AppContext.BaseDirectory, "publication");
+Directory.CreateDirectory(outputDir);
+string evidence = Path.Combine(outputDir, "operations.json");
+BenchStats.AtomicJson(evidence, new[]{1,2}, compact:true);
+Check(File.ReadAllText(evidence)=="[1,2]", "compact trace publication");
+try {
+    BenchStats.AtomicJson(evidence, new[]{double.NaN}, compact:true);
+    throw new Exception("Expected serialization failure");
+} catch (ArgumentException) {}
+Check(File.ReadAllText(evidence)=="[1,2]", "prior publication intact");
+Check(!Directory.EnumerateFiles(outputDir, "*.tmp").Any(), "failed writer left a temporary file");
+Environment.SetEnvironmentVariable("TCB_DATA_DIR", outputDir);
+BenchStats.ReportEvidenceFailure(evidence, new IOException("simulated disk full"));
+Check(File.ReadAllText(Path.Combine(outputDir,"evidence-error.txt")).Contains("simulated disk full"), "write diagnostics");
+Console.WriteLine($"{assertions} C# scheduler, acknowledgment and writer assertions passed.");
 '@
 [IO.File]::WriteAllText((Join-Path $project 'Program.cs'),$source)
 & dotnet run --project (Join-Path $project 'Tests.csproj') -c Release
@@ -96,11 +110,20 @@ $auditPath=Join-Path $case 'audit.json';$summaryPath=Join-Path $monitor 'summary
 [IO.File]::WriteAllText($auditPath,($audit | ConvertTo-Json))
 [IO.File]::WriteAllText($summaryPath,($summary | ConvertTo-Json -Depth 5))
 [IO.File]::WriteAllText($samplesPath,'fixture')
+[IO.File]::WriteAllText((Join-Path $case 'java-process-tree.json'),'[{"CommandLine":"java -Xms2G -Xmx4G -jar fixture.jar"},{"Pid":41}]')
 Write-BenchEvidenceManifest $case
 $hash=(Get-FileHash (Join-Path $case 'evidence-sha256.txt')).Hash
 Assert (Test-BenchEvidenceManifest $case $hash) 'intact evidence hash passes'
-$row=[pscustomobject]@{Key=$summary.Scenario;Profile='Normal';HeapGB=4;Workload='Low';Repeat=1;PlayerCount=2;AppPid=41;AppStartUtcTicks=122;JavaStamp='42_123';MonitorFolder=$monitor;AuditPath=$auditPath;SummarySha256=(Get-FileHash $summaryPath).Hash;SamplesSha256=(Get-FileHash $samplesPath).Hash;AuditSha256=(Get-FileHash $auditPath).Hash;EvidenceManifestSha256=$hash}
+$row=[pscustomobject]@{Key=$summary.Scenario;Profile='Normal';HeapGB=4;Workload='Low';Repeat=1;PlayerCount=2;AppPid=41;AppStartUtcTicks=122;JavaStamp='42_123';JavaCommandlineSha256='49704fc8475d7e2116cd63f128e976eab85430288096f47482134c94f5e464e7';MonitorFolder=$monitor;AuditPath=$auditPath;SummarySha256=(Get-FileHash $summaryPath).Hash;SamplesSha256=(Get-FileHash $samplesPath).Hash;AuditSha256=(Get-FileHash $auditPath).Hash;EvidenceManifestSha256=$hash}
 Assert (Test-BenchIndexedHashes $row) 'intact indexed evidence passes'
+Assert (Test-BenchStagePaths $row $WorkFolder) 'local stage paths accepted'
+Assert (-not (Test-BenchStagePaths $row $case)) 'foreign stage paths rejected'
+$broken=$row.PSObject.Copy()
+$broken.MonitorFolder=$case
+Assert (-not (Test-BenchStagePaths $broken $WorkFolder)) 'different monitor rejected'
+$broken=$row.PSObject.Copy()
+$broken.JavaCommandlineSha256='0'*64
+Assert (-not (Test-BenchIndexedHashes $broken)) 'command digest differs from process tree'
 $row.PlayerCount=3
 Assert (-not (Test-BenchIndexedHashes $row)) 'player-count relabeling rejected'
 $row.PlayerCount=2
